@@ -113,6 +113,25 @@ describe('the game', () => {
     });
   });
 
+  it('clears a road for a load carried in a raised scoop, and none once it is parked', () => {
+    withSeed(6, () => {
+      const game = gameIn('hollow', { scoop: 1 });
+      const { dozer, stock } = game;
+      // on open floor south of the hole, facing east, so that the way to the hole is not the way it faces
+      Object.assign(dozer, { x: -20, y: -26, yaw: 0, speed: 0 });
+      for (let k = 0; k < 6; k++) stock.spawn(0, -14.5 + (k % 3) * 0.6, -26.6 + (k % 2) * 0.6, 0.6);
+      game.step(DT, still, { scoop: 'lift' });
+      for (let f = 0; f < 40; f++) game.step(DT, still);
+      expect(game.scoop.held.length, 'a load in the bucket').toBeGreaterThanOrEqual(4);
+      expect(game.world.load, 'and none on the floor').toBeLessThan(4);
+      const road = game.road!;
+      expect(road[0]).toEqual([dozer.x, dozer.y]);
+      expect(road.at(-1)![1], 'to the hole, north of it').toBeGreaterThan(-20);
+      for (let f = 0; f < 150; f++) game.step(DT, still);
+      expect(game.road, 'parked').toBeNull();
+    });
+  });
+
   it('holds together played at random, a seed of the fuzzer, briefly (`npm run fuzz` does the many)', () => {
     for (const seed of [101]) {
       const result = fuzz(seed, 900);

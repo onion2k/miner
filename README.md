@@ -9,6 +9,14 @@ go and fetch things. Drag to orbit the camera, wheel to zoom, **C** to put it
 back, **M** to mute. Progress is saved in the browser; the workshop has a
 _start over_ button.
 
+Drones keep out of your way. Your road is cleared before you get there: with a
+load it is the way to the hole, a little way up it and round its corners, and
+without one it is where you will be in two seconds. A drone on it moves off to
+the side, or in a corridor goes on ahead of you, and one about to cross it
+waits. Drive into one and it is shoved aside at no cost to your speed, unless
+rock will not let it go. Stand still for two seconds and they go about their
+work, stepping round you.
+
 The run is five caves, one after another, and nothing refills them: the
 Hollow, then the South Gallery, the East Gallery, the North Vault and the West
 Gallery, each with dearer gems than the last. Every cave with a way out has a
@@ -262,7 +270,7 @@ slower.
 
 The fuzzer (`scripts/fuzzer.ts`) plays the real game without the picture, at
 random, from a seed: driving about and charging walls, chambers, lamps and
-barrels, pushing anything at all down the hole, setting barrels off, cracking geodes with them, scooping
+barrels, driving at a drone, pushing anything at all down the hole, setting barrels off, cracking geodes with them, scooping
 up a load and tipping it out, buying things, opening the way out and going on into the next cave, saving and loading. After every
 few frames it checks the rules in `src/invariants.ts` — nothing in the rock,
 nothing not a number, the counts of what is in the cave agreeing with what is
@@ -290,7 +298,7 @@ headless mode on the machine's own GPU, a fresh save each time: it boots with
 no errors, draws a picture that is not black, drives the dozer and sees tracks
 laid, opens and shuts the workshop, keeps the cave across a reload, and boots
 on a phone-sized screen with the touch controls. And it goes through the whole
-cave in one go: the Hollow cleared and driven out of with the keys, through the dark and into the South Gallery, a chamber and a wall there, a lamp, a drone, the horn, and the end; and every way out swapped through, timed under a second, with twenty swaps leaving no more of the renderer's buffers behind than one. Screenshots of each go in
+cave in one go: the Hollow cleared and driven out of with the keys, through the dark and into the South Gallery, a chamber and a wall there, a lamp, a drone and its getting out of a loaded player's way, the horn, and the end; and every way out swapped through, timed under a second, with twenty swaps leaving no more of the renderer's buffers behind than one. Screenshots of each go in
 `test-results/` when a test fails, with a trace to step through.
 
 ## How it is put together
@@ -317,6 +325,7 @@ cave in one go: the Hollow cleared and driven out of with the keys, through the 
     src/dozer.ts          the bulldozer: tank steering, the blade and hull as pushers, load
     src/scoop.ts          the scoop's bucket: what is over its floor raised, carried, set down and tipped out
     src/tools.ts          conveyor belts, drones, and the fountains
+    src/right-of-way.ts   the road the player's machine is on, and how a drone gets out of it
     src/autopilot.ts      the player's dozer driven by the drones' mind, for playing the whole game through
     src/nav.ts            the way round the rock and the heaps, for the drones
     src/terrain.ts        the cave to look at: the rock and floor as one faceted surface over the tiles, the scree at the foot of the walls, and the stones on it

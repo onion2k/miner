@@ -33,6 +33,7 @@ import { rowOf, type Row } from './ledger';
 import type { Drive } from './input';
 import { lampOn, lampsHit } from './lamps';
 import { Nav } from './nav';
+import { RightOfWay, type Road } from './right-of-way';
 import { Scoop } from './scoop';
 import {
   BARREL_KIND,
@@ -142,6 +143,8 @@ export class Game {
   readonly tally: Tally;
   /** The scoop's bucket, where it is and what it holds; down and empty until the workshop's scoop is bought and worked. */
   readonly scoop: Scoop;
+  /** The road the player's machine is on, as of the last step, which the drones clear; none with it parked. */
+  road: Road | null = null;
   /** Game time, in seconds. */
   t = 0;
   /** Driven out through the way out: this game is finished with, and stands still. */
@@ -149,6 +152,7 @@ export class Game {
   private readonly impacts: Impacts;
   private readonly vein: VeinTrickle;
   private readonly foreman: Foreman;
+  private readonly rightOfWay = new RightOfWay();
   private readonly pushers: Pusher[] = [];
   private readonly botPushers: Pusher[] = [];
   private lastBanked = -1;
@@ -290,7 +294,9 @@ export class Game {
     dozer.update(dt, drive, spec, world.load);
     this.knockLamps();
     const choose = (bot: Bot) => this.foreman.choose(bot, this.t);
-    const traffic = { bots: this.bots, player: dozer };
+    // what the scoop holds is carried and not on the blade, and is as much a load bound for the hole
+    this.road = this.rightOfWay.step(dt, dozer, world.load + this.scoop.held.length, this.nav);
+    const traffic = { bots: this.bots, player: dozer, road: this.road };
     for (const b of this.bots) b.update(dt, world, world.loads[b.dozer.owner] ?? 0, this.nav, choose, traffic);
     // no machine drives through another: every pair, twice, so a push out of one
     // that shoves into a third is settled in the same step

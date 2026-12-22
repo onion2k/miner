@@ -402,17 +402,42 @@ export function touching(a: Dozer, b: Dozer): boolean {
   return d < reach;
 }
 
+/** How far two machines just pushed apart may seem to be in each other and be left so: what rounding leaves. */
+const HAIR = 1e-6;
+
 /**
  * Two machines, pushed out of each other. Both are kinematic, so neither
  * gives way to the other by mass: each takes half the overlap, loses most of
  * whatever speed was carrying it in, and is put back off the rock, which the
  * push may have shoved it into.
+ *
+ * Unless one of the two is the player's, whose owner is 0, and the other is
+ * not: the player shoves a drone aside, so the drone takes the whole of the
+ * overlap and the player loses nothing. Only what the rock will not let the
+ * drone take is shared as between any two, so a drone wedged against it
+ * stops the player and is not driven through.
  */
 export function separate(a: Dozer, b: Dozer) {
+  if ((a.owner === 0) === (b.owner === 0)) {
+    pushApart(a, b, 0.5, 0);
+    return;
+  }
+  const share = a.owner === 0 ? 0 : 1;
+  if (!pushApart(a, b, share, 0)) return;
+  // again: with one's spine across the other's, the first way out is only a guess
+  pushApart(a, b, share, HAIR);
+  pushApart(a, b, 0.5, HAIR);
+}
+
+/**
+ * The overlap of two machines undone, `ofA` of it by moving the first and the rest the second; a machine that is
+ * not moved keeps its speed. Whether they were in each other by more than `hair`.
+ */
+function pushApart(a: Dozer, b: Dozer, ofA: number, hair: number): boolean {
   const apart = between(a, b);
   let { nx, ny, d } = apart;
   const { reach } = apart;
-  if (d >= reach) return;
+  if (d >= reach - hair) return false;
   if (d < 1e-4) {
     // one's spine lies across the other's: push apart along the line between their pivots
     nx = a.x - b.x;
@@ -426,14 +451,17 @@ export function separate(a: Dozer, b: Dozer) {
   }
   nx /= d;
   ny /= d;
-  const push = (reach - Math.min(d, reach)) / 2;
-  a.x += nx * push;
-  a.y += ny * push;
-  b.x -= nx * push;
-  b.y -= ny * push;
+  const over = reach - Math.min(d, reach);
+  const mine = over * ofA,
+    theirs = over - mine;
+  a.x += nx * mine;
+  a.y += ny * mine;
+  b.x -= nx * theirs;
+  b.y -= ny * theirs;
   // what was driving each into the other, square on: a glancing meeting slides, as on the rock
-  if ((Math.cos(a.yaw) * nx + Math.sin(a.yaw) * ny) * Math.sign(a.speed) < -SQUARE_ON) a.speed *= 0.5;
-  if ((Math.cos(b.yaw) * -nx + Math.sin(b.yaw) * -ny) * Math.sign(b.speed) < -SQUARE_ON) b.speed *= 0.5;
-  a.keepOffRock();
-  b.keepOffRock();
+  if (mine && (Math.cos(a.yaw) * nx + Math.sin(a.yaw) * ny) * Math.sign(a.speed) < -SQUARE_ON) a.speed *= 0.5;
+  if (theirs && (Math.cos(b.yaw) * -nx + Math.sin(b.yaw) * -ny) * Math.sign(b.speed) < -SQUARE_ON) b.speed *= 0.5;
+  if (mine) a.keepOffRock();
+  if (theirs) b.keepOffRock();
+  return true;
 }

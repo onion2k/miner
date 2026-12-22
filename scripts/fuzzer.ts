@@ -1,7 +1,7 @@
 /**
  * The game played by a monkey: the real game, without the picture, driven
  * at random and made to do at random everything a player can make happen —
- * charging walls, chambers, lamps and barrels; pushing anything at all down
+ * charging walls, chambers, lamps and barrels; driving at a drone; pushing anything at all down
  * the hole, or onto a current or down a drain; raising the scoop with what is in it,
  * carrying it, setting it down and tipping it out; changing from the blade to the scoop and
  * back, whatever it holds; setting barrels off; buying things; opening the way out and
@@ -167,6 +167,23 @@ export function fuzz(seed: number, frames: number): FuzzResult {
           drive = { throttle: 1, steer: between(-0.2, 0.2) };
           busy = Math.floor(between(40, 120));
           act('charge', `at ${at[0].toFixed(1)},${at[1].toFixed(1)} from ${x.toFixed(1)},${y.toFixed(1)}`);
+        },
+      ],
+      [
+        5,
+        () => {
+          // at the nearest drone, to shove it, or to have it get out of the way: nothing to do before one is bought
+          const { dozer, bots } = game;
+          if (!bots.length) return;
+          const far = (b: (typeof bots)[number]) => Math.hypot(b.x - dozer.x, b.y - dozer.y);
+          const near = bots.reduce((a, b) => (far(b) < far(a) ? b : a));
+          const { x: bx, y: by } = near;
+          const a = between(0, Math.PI * 2);
+          const [x, y] = openNear(bx - Math.cos(a) * 14, by - Math.sin(a) * 14);
+          Object.assign(dozer, { x, y, yaw: Math.atan2(by - y, bx - x), speed: between(0, 11) });
+          drive = { throttle: 1, steer: between(-0.2, 0.2) };
+          busy = Math.floor(between(60, 180));
+          act('at a drone', `${near.dozer.owner} at ${bx.toFixed(1)},${by.toFixed(1)}`);
         },
       ],
       [

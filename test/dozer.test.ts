@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TILE, tileCentre } from '../src/cave';
-import { Dozer, separate } from '../src/dozer';
+import { Dozer, separate, touching } from '../src/dozer';
 import {
   IDS,
   PLAYER_SPEC,
@@ -116,5 +116,72 @@ describe('the dozer', () => {
     b.yaw = Math.PI;
     for (let k = 0; k < 4; k++) separate(a, b);
     expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(4);
+  });
+
+  /** A drone of the player's size or smaller, `owner` 1 or more, at a point. */
+  const drone = (solid: Uint8Array, x: number, y: number, yaw: number, owner = 1) =>
+    Object.assign(new Dozer(solid, GRID, 0.68, owner), { x, y, yaw });
+
+  it('lets the player shove a drone aside without losing speed, from any side', () => {
+    for (let k = 0; k < 64; k++) {
+      const angle = (k / 64) * Math.PI * 2;
+      const player = new Dozer(grid(), GRID),
+        alone = new Dozer(grid(), GRID),
+        other = drone(grid(), Math.cos(angle) * 9, middleY + Math.sin(angle) * 9, angle * 3);
+      // driving at it, a little off its middle
+      Object.assign(player, { x: 0, y: middleY, yaw: angle + 0.07 });
+      Object.assign(alone, { x: 0, y: middleY, yaw: angle + 0.07 });
+      let met = 0;
+      for (let f = 0; f < 120; f++) {
+        player.update(DT, { throttle: 1, steer: 0 }, PLAYER_SPEC, 0);
+        alone.update(DT, { throttle: 1, steer: 0 }, PLAYER_SPEC, 0);
+        if (touching(player, other)) met++;
+        // twice a step, as the game does, and with the drone named first one time and last the other
+        separate(player, other);
+        separate(other, player);
+      }
+      expect(met, `${k}: it did meet the drone`).toBeGreaterThan(0);
+      expect([player.x, player.y, player.speed], `${k}`).toEqual([alone.x, alone.y, alone.speed]);
+    }
+  });
+
+  it('shoves a drone whose spine lies across its own out of the way, at no cost to speed', () => {
+    for (const along of [-0.5, 0, 0.5]) {
+      const player = Object.assign(new Dozer(grid(), GRID), { x: 0, y: middleY, yaw: 0, speed: 8 }),
+        other = drone(grid(), along, middleY, Math.PI / 2);
+      for (let k = 0; k < 4; k++) separate(player, other);
+      expect([player.x, player.y, player.speed]).toEqual([0, middleY, 8]);
+      expect(touching(player, other)).toBe(false);
+    }
+  });
+
+  it('stops the player against a drone that rock will not let go, and passes through neither', () => {
+    for (const yaw of [Math.PI, Math.PI - 0.15, Math.PI + 0.15]) {
+      const other = drone(walled, wallFace + 2.5, middleY, Math.PI / 2),
+        player = Object.assign(new Dozer(walled, GRID), { x: wallFace + 16, y: middleY, yaw });
+      for (let f = 0; f < 240; f++) {
+        player.update(DT, { throttle: 1, steer: 0 }, PLAYER_SPEC, 0);
+        other.update(DT, { throttle: 0, steer: 0 }, PLAYER_SPEC, 0);
+        for (let pass = 0; pass < 2; pass++) separate(player, other);
+        expect(walled[tileAt(player.x, player.y)] + walled[tileAt(other.x, other.y)], `frame ${f}`).toBe(0);
+        // straight on, it can only be stopped; at a slant the drone may slide out along the wall
+        if (yaw === Math.PI) expect(player.x, `frame ${f}: past the drone`).toBeGreaterThan(other.x + 4);
+      }
+      if (yaw === Math.PI) expect(Math.abs(player.speed)).toBeLessThan(1);
+    }
+  });
+
+  it('settles two drones half and half, each losing half its speed, as it always has', () => {
+    // nose to nose along x: the spines run from 0.9 behind each pivot to 1.8 ahead, at 0.68, and may come
+    // 2 * 2.8 * 0.68 near
+    const a = drone(grid(), 0, middleY, 0, 1),
+      b = drone(grid(), 5, middleY, Math.PI, 2);
+    a.speed = 4;
+    b.speed = 6;
+    const over = 2 * 2.8 * 0.68 - (5 - 2 * 1.8 * 0.68);
+    separate(a, b);
+    expect(a.x).toBeCloseTo(-over / 2, 10);
+    expect(b.x).toBeCloseTo(5 + over / 2, 10);
+    expect([a.speed, b.speed]).toEqual([2, 3]);
   });
 });

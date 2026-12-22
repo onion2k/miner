@@ -176,6 +176,8 @@ export interface PushminerApi {
   scoop(what?: 'lift' | 'tip'): void;
   /** The dozer put at a point facing `yaw`, stopped. */
   teleport(x: number, y: number, yaw?: number): void;
+  /** The drone at `n` in `state().bots` put at a point facing `yaw`, stopped, and set to choose again. */
+  placeDrone(n: number, x: number, y: number, yaw?: number): void;
   /** A body moved to a point, still, and woken. */
   place(slot: number, x: number, y: number, z?: number): void;
   /** Money put straight in the bank, past the toll: what a test needs to buy with. Not banked in the cave, so it opens nothing. */
@@ -458,6 +460,13 @@ export function createApi(host: DebugHost): PushminerApi {
       const { dozer } = game();
       Object.assign(dozer, { x, y, speed: 0, yawRate: 0 });
       if (yaw !== undefined) dozer.yaw = yaw;
+    },
+    placeDrone(n, x, y, yaw) {
+      const bot = game().bots.at(n);
+      if (!bot) return;
+      Object.assign(bot.dozer, { x, y, speed: 0, yawRate: 0 });
+      if (yaw !== undefined) bot.dozer.yaw = yaw;
+      bot.reset();
     },
     place(slot, x, y, z) {
       const { world } = game();

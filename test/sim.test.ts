@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { SIM_DEFAULTS, simulate } from '../scripts/simulate';
+import { SIM_DEFAULTS, heldUpBy, simulate } from '../scripts/simulate';
+import { Dozer } from '../src/dozer';
+import type { Bot } from '../src/tools';
+import { TEST_GRID, grid } from './helpers';
 
 describe('the drone simulation', () => {
   it('runs the same from the same seed, and leaves Math.random as it found it', () => {
@@ -56,11 +59,26 @@ describe('the hauling player', () => {
     expect(coins(22)).toBeCloseTo(short, 6);
   });
 
-  it('has drones against it in the North Vault', () => {
+  it('counts a drone against it before the machines are pushed apart', () => {
+    // pushed apart, a drone is against the player only where rock would not let it go: asked then, this is nothing
     const r = simulate({ ...haul, cave: 'north-vault', drones: 3, seconds: 20 }, 1);
-    // asked before the machines are pushed apart, this run has three and a half seconds a minute of it; asked
-    // after, when what is left is what the pushing could not undo, under one
-    expect(r.beside).toBeGreaterThan(2);
-    expect(r.heldUp).toBeGreaterThan(0);
+    expect(r.beside).toBeGreaterThan(1);
+  });
+
+  it('is held up by a drone close ahead of where it is asking to go, and getting nowhere much', () => {
+    const solid = grid();
+    const at = (x: number, y: number, owner = 0) =>
+      Object.assign(new Dozer(solid, TEST_GRID, 1, owner), { x, y, yaw: 0 });
+    const player = at(0, 0);
+    const bot = (x: number, y: number) => ({ x, y }) as Bot;
+    const go = (throttle: number) => ({ throttle, steer: 0 });
+    expect(heldUpBy(player, go(1), [bot(5, 2)])).toBe(true);
+    expect(heldUpBy(player, go(-1), [bot(-5, 2)]), 'backing into one').toBe(true);
+    expect(heldUpBy(player, go(-1), [bot(5, 2)]), 'behind, the way it is asking').toBe(false);
+    expect(heldUpBy(player, go(1), [bot(9, 0)]), 'too far ahead').toBe(false);
+    expect(heldUpBy(player, go(1), [bot(5, 7)]), 'off to the side').toBe(false);
+    expect(heldUpBy(player, go(0.3), [bot(5, 0)]), 'hardly asking').toBe(false);
+    player.speed = 4;
+    expect(heldUpBy(player, go(1), [bot(5, 0)]), 'getting along').toBe(false);
   });
 });

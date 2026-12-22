@@ -9,6 +9,8 @@ import { Dozer, BLADE_AT, separate, touching as inEachOther } from '../src/dozer
 import { botHome } from '../src/game';
 import { Bot, BOT_SCALE, BOT_SPEC, Foreman, beltOf, stopAt } from '../src/tools';
 import { Nav } from '../src/nav';
+import { RightOfWay } from '../src/right-of-way';
+import type { Drive } from '../src/input';
 import { capacityOf } from '../src/stock';
 import { caveStock, sourcesOf } from '../src/economy';
 
@@ -39,6 +41,23 @@ export const SIM_DEFAULTS: SimOptions = {
 
 const PLAYER_SPEC = { maxSpeed: 11, accel: 14, turnRate: 1.6, bladeWidth: 6.5, magnetRadius: 4, magnetStrength: 5 };
 const DT = 1 / 60;
+
+/**
+ * Whether the player is held up: asking to go, getting nowhere much, and a drone close ahead, the way it is asking
+ * to go.
+ */
+export function heldUpBy(player: Dozer, drive: Drive, bots: readonly Bot[]): boolean {
+  if (Math.abs(drive.throttle) <= 0.4 || Math.abs(player.speed) >= 3) return false;
+  const way = Math.sign(drive.throttle),
+    c = Math.cos(player.yaw) * way,
+    s = Math.sin(player.yaw) * way;
+  return bots.some((o) => {
+    const dx = o.x - player.x,
+      dy = o.y - player.y,
+      along = c * dx + s * dy;
+    return along > 0 && along < 8 && Math.abs(-s * dx + c * dy) < 6;
+  });
+}
 
 /** A small seeded generator in place of Math.random, so a seed is the same run every time. */
 function seedRandom(seed: number) {
@@ -97,7 +116,7 @@ function runSeeded(opts: SimOptions, seed: number) {
   const player = new Dozer(world.solid, cave.grid);
   const bots: Bot[] = [];
   for (let i = 0; i < opts.drones; i++) bots.push(new Bot(world.solid, cave.grid, i + 1, ...botHome(cave, i)));
-  const traffic = { bots, player };
+  const rightOfWay = new RightOfWay();
   let t = 0;
   const works = (from: number) => from === 0 || (secret >= 0 && from === sources.chamber(secret));
   const foreman = new Foreman(world, nav, bots, origin, works);
@@ -149,6 +168,8 @@ function runSeeded(opts: SimOptions, seed: number) {
       }
       player.update(DT, drive, PLAYER_SPEC, load);
     }
+    const road = rightOfWay.step(DT, player, world.loads[0] ?? 0, nav);
+    const traffic = { bots, player, road };
     for (const b of bots) b.update(DT, world, world.loads[b.dozer.owner] ?? 0, nav, choose, traffic);
 
     // how each push ended, from the state it went to next
@@ -200,19 +221,7 @@ function runSeeded(opts: SimOptions, seed: number) {
       }
     });
 
-    // held up: asking to go, getting nowhere much, and a drone close ahead, the way it is asking to go
-    if (mind && Math.abs(drive.throttle) > 0.4 && Math.abs(player.speed) < 3) {
-      const way = Math.sign(drive.throttle),
-        c = Math.cos(player.yaw) * way,
-        s = Math.sin(player.yaw) * way;
-      const inWay = bots.some((o) => {
-        const dx = o.x - player.x,
-          dy = o.y - player.y,
-          along = c * dx + s * dy;
-        return along > 0 && along < 8 && Math.abs(-s * dx + c * dy) < 6;
-      });
-      if (inWay) heldUp += DT;
-    }
+    if (mind && heldUpBy(player, drive, bots)) heldUp += DT;
 
     if (f % 6 === 0) {
       samples++;

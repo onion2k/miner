@@ -1,6 +1,6 @@
 # Drones that keep out of your way, and pick better loads
 
-State: building, part 2 of 3.
+State: building, part 3 of 3.
 
 Agreed 2026-12-22.
 
@@ -67,7 +67,7 @@ On seeds 9 to 14 the Hollow gained 14%, and the East Gallery, North Vault and We
 ## Parts
 
 - [x] **1. A measure worth trusting:** the hauling player in the drone gate, its baseline written on **today's** drones
-- [ ] **2. The player's right of way:** criteria 2, 3, 4 and 6
+- [x] **2. The player's right of way:** criteria 2, 3, 4 and 6
 - [ ] **3. Loads, not coins:** criteria 1 and 5
 
 One after another: 2 and 3 share `src/tools.ts`. Part 2 is the pain point, and can land alone. By itself it cost about 3% of

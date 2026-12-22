@@ -155,6 +155,58 @@ test('the run: lamps, barrels, a drone, the horn, the way out, the swap, a chamb
   const droneNow = await page.evaluate(() => window.pushminer!.state().bots[0]);
   expect(Math.hypot(droneNow.x - droneAt.x, droneNow.y - droneAt.y), 'drone moving').toBeGreaterThan(1);
 
+  // a drone put on the road of a loaded player is off it: coins laid before the blade, driven at the hole
+  const { hole } = content;
+  await page.evaluate(
+    ([hx, hy]) => {
+      const p = window.pushminer!;
+      p.teleport(hx - 30, hy - 22, Math.atan2(22, 30));
+      const { x, y, yaw } = p.state().dozer;
+      const coins = p.bodies('coin').slice(-12);
+      coins.forEach((coin, k) => {
+        const along = 5.5 + (k % 3) * 0.7,
+          across = ((k / 3) | 0) - 1.5;
+        p.place(
+          coin.slot,
+          x + Math.cos(yaw) * along - Math.sin(yaw) * across,
+          y + Math.sin(yaw) * along + Math.cos(yaw) * across,
+          0.6,
+        );
+      });
+      // on the line the machine will take, a length or two ahead of its blade, and facing along it
+      p.placeDrone(0, x + Math.cos(yaw) * 15, y + Math.sin(yaw) * 15, yaw);
+      // and a knot of rubies just beyond it on that line, the best thing going, so that left to itself it would
+      // set up on the line to push them down it
+      p.bodies('ruby')
+        .slice(0, 6)
+        .forEach((ruby, k) => {
+          const along = 22 + (k % 3) * 1.6,
+            across = k < 3 ? -0.8 : 0.8;
+          p.place(
+            ruby.slot,
+            x + Math.cos(yaw) * along - Math.sin(yaw) * across,
+            y + Math.sin(yaw) * along + Math.cos(yaw) * across,
+            0.8,
+          );
+        });
+      p.drive(0.5, 0);
+    },
+    [hole.x, hole.y],
+  );
+  /** How far the drone is from the line of the player's machine, to either side. */
+  const offLine = () =>
+    page.evaluate(() => {
+      const { dozer, bots } = window.pushminer!.state();
+      const dx = bots[0].x - dozer.x,
+        dy = bots[0].y - dozer.y;
+      return Math.abs(-Math.sin(dozer.yaw) * dx + Math.cos(dozer.yaw) * dy);
+    });
+  expect(await offLine(), 'put on the road').toBeLessThan(1);
+  await play(page, 105, 'a drone on the road');
+  // half the two widths and one more: the lane a drone keeps out of
+  expect(await offLine(), 'and off it').toBeGreaterThan(6);
+  await page.evaluate(() => window.pushminer!.release());
+
   // the horn
   await page.evaluate(() => {
     const p = window.pushminer!;

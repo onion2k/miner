@@ -109,6 +109,11 @@ What to copy the shape of, when building something new:
   spots are pinned by hash. How each flow looks is `FLOW_LOOK` in
   `src/currents.ts`, drawn by artshape-render's flow kinds from the game's
   clock (`renderer.time = game.t`), at `RIDE` of the current's speed.
+- **The player's right of way:** `src/right-of-way.ts` says what road the player's machine is on (with a load, or a
+  raised scoop's, the way to the hole; else two seconds of where it is going; none once parked) and the drive that gets a
+  drone off it. `Game.step` works it out once a frame and hands it over in `Traffic`, as `scripts/simulate.ts` does;
+  `Bot.giveWay` minds it before all else. `separate` gives the whole of an overlap to the drone, so the player shoves it
+  aside at no cost, and shares only what rock leaves over. Tests in `test/right-of-way.test.ts` and `test/dozer.test.ts`.
 - **The ledger:** the model for a figure the page shows from a headless module:
   `src/ledger.ts` works out the row, the card's bar and the panel's words
   (`cardOf`, `ledgerOf`), `hud.ts` only draws them, `test/ledger.test.ts` holds the
@@ -183,7 +188,7 @@ For anything new in the cave, check what it does:
 - **the toll:** banked while it is owed (it takes half of each coin, a find as a coin; the odd coin of an odd value), the coin that pays it (the rest of a deposit that is more than owed is the bank's), saved part paid, left with it paid (the next cave owes its own), the last cave (none), an old save without `toll` (paid by half of what has gone from the heaps)
 - **the ledger:** counted as taken, drained or left (`taken + drained + left === held`): an unopened chamber, a standing wall and a whole geode are left, and a geode lost whole was never cracked
 - **save:** saved, reloaded, and loaded from an old save without the field
-- **drones:** pushed by one, or targeted by the foreman
+- **drones:** pushed by one, targeted by the foreman, or in its way as it clears the player's road
 - **other features:** blasts, the horn, belts, the magnet, brick walls and rubble,
   hidden chambers, lamps, the scoop (a body raised in it is carried: skipped, never
   banked, never in the rock, counted lost on leaving, and back in its heap on a reload;
