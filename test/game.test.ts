@@ -132,6 +132,33 @@ describe('the game', () => {
     });
   });
 
+  it('has its drones leave alone the heap its own player is by, wherever the player has got to', () => {
+    withSeed(7, () => {
+      // two games, as a cave left and the next arrived in: each foreman is to mind its own game's player
+      const games = [gameIn('hollow', { drones: 1 }), gameIn('hollow', { drones: 1 })];
+      for (const [n, game] of games.entries()) {
+        const { world, dozer } = game;
+        world.alive.fill(0);
+        const heaps = [-20, 20].map((x) =>
+          Array.from({ length: 20 }, (_, k) => world.spawn(0, x + (k % 5) * 0.4, -26 + Math.floor(k / 5) * 0.4, 0.6)),
+        );
+        const bot = game.bots[0];
+        Object.assign(bot.dozer, { x: -4, y: -28 });
+        const picked = () => {
+          const i = game['foreman'].choose(bot, (game.t += 1));
+          return heaps.findIndex((h) => h.includes(i));
+        };
+        const other = games[1 - n].dozer;
+        Object.assign(other, { x: 20, y: -26 });
+        Object.assign(dozer, { x: 0, y: 30 });
+        expect(picked(), 'the nearer, the player away').toBe(0);
+        Object.assign(dozer, { x: -20, y: -26 });
+        Object.assign(other, { x: 0, y: 30 });
+        expect(picked(), 'the player by the nearer').toBe(1);
+      }
+    });
+  });
+
   it('holds together played at random, a seed of the fuzzer, briefly (`npm run fuzz` does the many)', () => {
     for (const seed of [101]) {
       const result = fuzz(seed, 900);

@@ -1,8 +1,8 @@
 # Drones that keep out of your way, and pick better loads
 
-State: building, part 3 of 3.
+State: built, all three parts.
 
-Agreed 2026-12-22.
+Agreed 2026-12-22. Corrected the same day, with criterion 1 lowered from 95% to 90%: see [the correction](#the-correction).
 
 Facts hold on pushminer `31c6d05`.
 
@@ -30,15 +30,14 @@ minutes each, seeds 9 to 20, none of them used for tuning. Figures are per minut
 
 |                              | No drones | 3 drones today | 3 drones, prototype |
 | ---------------------------- | --------- | -------------- | ------------------- |
-| Coins the player delivers    | 34        | 26             | 35                  |
+| Coins the player delivers    | 34        | 26             | 31                  |
 | Drone touching the player    | 0         | 3.9 s          | 1.0 s               |
 | Player held up by a drone    | 0         | 2.2 s          | 0.0 s               |
-| Drone in the 14 units ahead  | 0         | 8.3 s          | 3.5 s               |
-| Each drone's time giving way | 0         | 2.6 s          | 11.3 s              |
-| Banked, player and drones    | 249       | 424            | 456                 |
+| Drone in the 14 units ahead  | 0         | 8.3 s          | 3.0 s               |
+| Each drone's time giving way | 0         | 2.6 s          | 8.2 s               |
+| Banked, player and drones    | 249       | 424            | 451                 |
 
-The player delivered more than today in every cave. The Hollow (60 against 68 with no drones) and the East Gallery (15
-against 19) still fall short of having none.
+The player delivered more than today in every cave but the Deep, where it delivers few either way (10 against 13).
 
 | Banked a minute by 3 drones alone (seeds 1 to 6) | Today | Prototype | Today, twice the coins | Prototype, twice the coins |
 | ------------------------------------------------ | ----- | --------- | ---------------------- | -------------------------- |
@@ -54,9 +53,19 @@ On seeds 9 to 14 the Hollow gained 14%, and the East Gallery, North Vault and We
 - **The existing measure is broken.** The gate's "player patrolling" run barely moves: in the South Gallery its two
   ends are so close that it turns round every frame. It has been holding nothing about the player's way.
 
+### The correction
+
+The plan was agreed on 35 coins a minute with three drones, against 34 with none. That was not a fair comparison: the
+model player chooses its coins as the drones do, so in the prototype it had been given the better way of choosing and in
+the other two it had not. With its choices held the same, over seeds 9 to 32, it delivers 32 with drones and 35 without:
+91%, up from 74% today. The first table above has been put right. What drones do alone was never touched by it.
+
+What is left is not drones in the way. Drones that could not touch the player at all left it delivering the same, and
+so did keeping them further from its heap. Most likely they take coins it would have fetched, which has not been shown.
+
 ## Acceptance criteria
 
-1. Over seven caves and 12 seeds, the model player with 3 drones delivers at least 95% of what it does with none
+1. Over seven caves and 12 seeds, the model player with 3 drones delivers at least 90% of what it does with none
    (today 74%), and more than today in every cave.
 2. Drones touch it for at most 1.5 s a minute, and hold it up for at most 0.2 s.
 3. A drone on a loaded player's road is off it before the player arrives where there is room, and keeps ahead where there is not.
@@ -68,7 +77,7 @@ On seeds 9 to 14 the Hollow gained 14%, and the East Gallery, North Vault and We
 
 - [x] **1. A measure worth trusting:** the hauling player in the drone gate, its baseline written on **today's** drones
 - [x] **2. The player's right of way:** criteria 2, 3, 4 and 6
-- [ ] **3. Loads, not coins:** criteria 1 and 5
+- [x] **3. Loads, not coins:** criteria 1 and 5
 
 One after another: 2 and 3 share `src/tools.ts`. Part 2 is the pain point, and can land alone. By itself it cost about 3% of
 everything banked (426 to 414 on seeds 9 to 14), which part 3 more than repays.
@@ -113,8 +122,9 @@ over seconds, and hands back the best one it can get behind.
 ## Decisions
 
 1. **Shoving a drone aside.** Recommended: yes. Without it the player was still held up 1.6 s a minute in four caves.
-2. **Leaving your heap alone.** Recommended: yes, for the feel. The gain is small: 35 coins a minute against 34, on one set of seeds.
-3. **Prices.** Recommended: leave them. About 8% more is banked with three drones, so the game runs a little quicker. The balance gate
+2. **Leaving your heap alone.** Recommended: yes, for the feel. Measured fairly it makes no difference to what the player
+   delivers, 31 coins a minute with it and without.
+3. **Prices.** Recommended: leave them. About 6% more is banked with three drones, so the game runs a little quicker. The balance gate
    will say by how much in the first two caves; I have not measured it.
 
 ## Performance risk
@@ -149,3 +159,38 @@ Built by the `builder` agent on `sonnet`, a part at a time. Each commit and push
 - **More coins.** It comes next. With twice as many, the drones in the Deep still bank a third less than with today's (187
   against 284). I do not know why yet.
 - Sending a drone to a heap yourself, and more than three drones.
+
+## As built
+
+All three parts are built. Criteria 1 and 5 were not met in full, and were accepted as they stand on 2026-12-22.
+
+The model player with the same mind throughout, seeds 9 to 32, seven caves, a minute:
+
+|                           | No drones | 3 drones before | 3 drones now |
+| ------------------------- | --------- | --------------- | ------------ |
+| Coins the player delivers | 42.5      | 30.0 (71%)      | 36.8 (87%)   |
+| Drone touching the player | 0         | 4.2 s           | 0.95 s       |
+| Player held up by a drone | 0         | 2.7 s           | 0.05 s       |
+| Banked, player and drones | 278       | 455             | 472          |
+| Drones in each other      | 0         | 0.34 s          | 0.62 s       |
+
+1. **Not met, and accepted:** 87% of what it delivers with no drones, where 90% was wanted. It delivers more than before in every cave but
+   the Deep, where it is the same. The Hollow (81%) and the Warrens (76%) are the furthest short. Drones it cannot touch
+   leave it no better off (84%), and drones that keep much further from it hardly do (88%), so more making way will not
+   close it. The new choosing makes the player and the drones want the same loads, which is likely what is left.
+2. **Met over the caves,** though the Warrens has a drone against the player for 1.7 s a minute.
+3. **Met,** in a room and in a corridor. The player is the faster, so a long enough corridor would still end in a shove.
+4. **Met.**
+5. **Met but for the Warrens, and accepted.** Drones alone, seeds 1 to 48: Deep +35%, Warrens +20% where a quarter was wanted, West Gallery
+   +10%, South and East Gallery +4%, Hollow +3%, North Vault +2%. The prototype's +48% and +36% were six seeds, too few:
+   the Deep swings widely on rounding alone.
+6. **Met.** With the player parked, the gate's figures did not move by a hair for part 2.
+
+- **All the coins tried are asked,** best first, whether they can be got behind, and not a dozen: with a dozen, up to 66 picks
+  in 300 could not be, where now none is unless nothing can.
+- **Drones are in each other more,** from making way for the player into one another. Choosing loads 12 or 18 units
+  apart in place of 6 did not help.
+- **Pace** hardly moves: with the drones as they were the autopilot clears the second cave in 14.1 minutes, and now in 13.8,
+  and the first is not touched. The gate's baseline was behind, though: since `507712c`, which stopped waking the whole
+  cave for a small change, the first cave takes 9.4 minutes where it held 11.2, and rushing 7.0 where it held 8.6.
+- **Drains** take about what they did, 32 coins' worth a cave in two minutes. The game's step costs up to 0.08 ms more.

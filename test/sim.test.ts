@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SIM_DEFAULTS, heldUpBy, simulate } from '../scripts/simulate';
 import { Dozer } from '../src/dozer';
-import type { Bot } from '../src/tools';
+import { Foreman, type Bot } from '../src/tools';
 import { TEST_GRID, grid } from './helpers';
 
 describe('the drone simulation', () => {
@@ -52,16 +52,35 @@ describe('the hauling player', () => {
   });
 
   it('reports what it delivers by the minute, not the run', () => {
-    // no push ends between the twentieth second and the twenty-second, so both runs delivered the same coins
+    // no push ends between the eighteenth second and the twentieth, so both runs delivered the same coins
     const coins = (seconds: number) => (simulate({ ...haul, cave: 'hollow', seconds }, 1).delivered * seconds) / 60;
-    const short = coins(20);
+    const short = coins(18);
     expect(short).toBeGreaterThan(0);
-    expect(coins(22)).toBeCloseTo(short, 6);
+    expect(coins(20)).toBeCloseTo(short, 6);
+  });
+
+  it('is not told to leave its own heap alone, as the drones’ foreman is told to leave it', () => {
+    // which player each foreman asked was handed, by whether it was asked for the player's mind or for a drone
+    const handed = { player: new Set<unknown>(), drones: new Set<unknown>() };
+    let playerDozer: unknown;
+    const spy = vi.spyOn(Foreman.prototype, 'choose');
+    try {
+      simulate({ ...haul, cave: 'hollow', drones: 3, seconds: 4 }, 1);
+      spy.mock.calls.forEach(([bot], k) => {
+        const own = bot.dozer.owner === 0;
+        if (own) playerDozer = bot.dozer;
+        handed[own ? 'player' : 'drones'].add((spy.mock.contexts[k] as Foreman)['player']);
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect([...handed.player]).toEqual([undefined]);
+    expect([...handed.drones]).toEqual([playerDozer]);
   });
 
   it('counts a drone against it before the machines are pushed apart', () => {
-    // pushed apart, a drone is against the player only where rock would not let it go: asked then, this is nothing
-    const r = simulate({ ...haul, cave: 'north-vault', drones: 3, seconds: 20 }, 1);
+    // pushed apart, a drone is against the player only where rock would not let it go: asked then, this is half as much
+    const r = simulate({ ...haul, cave: 'warrens', drones: 3, seconds: 20 }, 2);
     expect(r.beside).toBeGreaterThan(1);
   });
 

@@ -5,12 +5,13 @@
  * the way of what is being looked at.
  */
 import { describe, expect, it } from 'vitest';
-import { buildCave, type CaveSpec } from '../src/cave';
+import { buildCave, type Cave, type CaveSpec } from '../src/cave';
+import { Dozer } from '../src/dozer';
 import { botHome } from '../src/game';
 import { Nav } from '../src/nav';
 import { makeWorld } from '../src/physics';
 import { Bot, Foreman } from '../src/tools';
-import { TEST_BODIES, caveOf } from './helpers';
+import { TEST_BODIES, caveOf, tileIn, withSeed } from './helpers';
 
 const LONG_ROOM: CaveSpec = {
   id: 'long-room',
@@ -189,5 +190,209 @@ describe('a drone sent home', () => {
           expect(Math.hypot(x - c.holes[0].x, y - c.holes[0].y)).toBeLessThan(Math.hypot(x - other.x, y - other.y));
       }
     }
+  });
+});
+
+/** A heap of one kind about a point, `across` units wide, on the floor. */
+type Pile = { x: number; y: number; n: number; kind?: number; across?: number };
+
+/**
+ * One drone at `bot` and the heaps given, for telling what the foreman makes of them. `player` is where the
+ * foreman is told the player is, and left out it is told of none.
+ */
+function laid(
+  piles: Pile[],
+  { bot: at = [0, 0], player, spec = cave }: { bot?: number[]; player?: { x: number; y: number }; spec?: Cave } = {},
+) {
+  const solid = spec.solid(false);
+  const world = makeWorld(TEST_BODIES, solid, spec.grid, spec.holes);
+  const slots = piles.map(({ x, y, n, kind = 0, across = 3 }) => {
+    const side = Math.ceil(Math.sqrt(n));
+    const gap = across / side;
+    return Array.from({ length: n }, (_, k) =>
+      world.spawn(
+        kind,
+        x + ((k % side) - (side - 1) / 2) * gap,
+        y + (Math.floor(k / side) - (side - 1) / 2) * gap,
+        0.6,
+      ),
+    );
+  });
+  const nav = new Nav(solid, spec.grid, spec.holes);
+  const bot = new Bot(solid, spec.grid, 1, at[0], at[1]);
+  const foreman = new Foreman(world, nav, [bot], new Uint8Array(TEST_BODIES), () => true, player);
+  /** Which heap a body is of, or -1. */
+  const heapOf = (i: number) => slots.findIndex((s) => s.includes(i));
+  return { world, nav, bot, foreman, slots, heapOf, solid };
+}
+
+/** The long room with the one hole, so that a coin by the far wall has rock where a machine would set up. */
+const ONE_HOLE = buildCave({ ...LONG_ROOM, holes: [LONG_ROOM.holes[0]] });
+
+/** The x of the last open ground going `way` along the middle of a cave, past which is rock. */
+function wall(spec: Cave, way: 1 | -1): number {
+  const solid = spec.solid(false);
+  let x = 0;
+  while (!solid[tileIn(spec, x + way, 0)]) x += way;
+  return x;
+}
+
+describe('the load worth most for the time it takes', () => {
+  it('is a heap before a dearer single coin nearer by', () => {
+    const { foreman, bot, heapOf } = laid([
+      { x: -28, y: -12, n: 40 },
+      { x: -12, y: 8, n: 1, kind: 2 },
+    ]);
+    expect(heapOf(foreman.choose(bot, 1))).toBe(0);
+  });
+
+  it('is weighed by what it is worth and not by how many it is', () => {
+    const { foreman, bot, heapOf } = laid([
+      { x: -28, y: -12, n: 30 },
+      { x: 28, y: -12, n: 10, kind: 2 },
+    ]);
+    expect(heapOf(foreman.choose(bot, 1))).toBe(1);
+  });
+
+  it('is worked from its diamond, when a heap holds more than a blade does: that one is certain to come away', () => {
+    const { foreman, bot, world } = laid(
+      [
+        { x: -28, y: -12, n: 50 },
+        { x: -28, y: -12, n: 1, kind: 4 },
+      ],
+      { bot: [-20, -4] },
+    );
+    expect(world.kind[foreman.choose(bot, 1)]).toBe(4);
+  });
+
+  it('is a small load near by before a slightly bigger one a long way off', () => {
+    const { foreman, bot, heapOf } = laid(
+      [
+        { x: -30, y: 10, n: 10 },
+        { x: 30, y: 10, n: 13 },
+      ],
+      { bot: [-26, -6] },
+    );
+    expect(heapOf(foreman.choose(bot, 1))).toBe(0);
+  });
+
+  it('counts no more than a blade holds, so that two hundred coins are not worth five times forty', () => {
+    withSeed(1, () => {
+      const { foreman, bot, heapOf } = laid(
+        [
+          { x: -28, y: -12, n: 40 },
+          { x: 28, y: 12, n: 200 },
+        ],
+        { bot: [-20, 0] },
+      );
+      for (let t = 1; t < 20; t++) expect(heapOf(foreman.choose(bot, t)), `at ${t}`).toBe(0);
+    });
+  });
+
+  it('counts each tile once, though the way to the hole ends short of as far as it looks', () => {
+    // Thirty coins at the lip of the west hole, too near it to be gone for, on the tile the way ends at. The heap of
+    // thirty behind them shares the blade with them once; counted again for the step not taken, they would be sixty,
+    // and it would be worth less than the seventeen coins by the east hole, which have nothing in their way.
+    const { foreman, bot, heapOf, nav } = laid([
+      { x: -40, y: 0, n: 30 },
+      { x: -28, y: 0, n: 30 },
+      { x: 28, y: 0, n: 17 },
+    ]);
+    expect(nav.distance(nav.dropField(0), -40, 0), 'the end of the way').toBe(0);
+    expect(heapOf(foreman.choose(bot, 1))).toBe(1);
+  });
+
+  it('is never a coin that cannot be got behind while another can, however big the heap', () => {
+    let asked = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      withSeed(seed, () => {
+        const { foreman, bot, world, nav } = laid([{ x: -22, y: 0, n: 500, across: 18 }], { bot: [-38, seed - 6] });
+        for (let t = 1; t <= 20; t++) {
+          const i = foreman.choose(bot, t);
+          expect(bot.setUpFor(world, nav, i), `seed ${seed}, at ${t}: coin ${i}`).not.toBeNull();
+          asked++;
+        }
+      });
+    }
+    expect(asked).toBe(240);
+  });
+
+  it('is still handed over when none can be got behind, and a drone that shuns it gets on to the next', () => {
+    const east = wall(ONE_HOLE, 1);
+    const { foreman, bot, world, nav, solid } = laid(
+      [
+        { x: east - 1, y: -3, n: 1 },
+        { x: east - 1, y: 3, n: 1 },
+      ],
+      { spec: ONE_HOLE },
+    );
+    const first = foreman.choose(bot, 1);
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(bot.setUpFor(world, nav, first), 'rock behind it').toBeNull();
+    bot.decide(DT, world, 0, nav, () => first, { bots: [bot], player: new Dozer(solid, ONE_HOLE.grid) });
+    expect(bot.shuns(first)).toBe(true);
+    const second = foreman.choose(bot, 1.2);
+    expect(second).toBeGreaterThanOrEqual(0);
+    expect(second).not.toBe(first);
+    bot.shun(second, 8);
+    expect(foreman.choose(bot, 1.4), 'all shunned').toBe(-1);
+    expect(bot.hole).toBe(-1);
+  });
+
+  it('is handed over with its own hole, when none can be got behind and the last one asked was for the other', () => {
+    const { foreman, bot, world, nav, heapOf } = laid([
+      { x: wall(cave, 1) - 1.5, y: 0, n: 10, across: 1.5 },
+      { x: wall(cave, -1) + 1.5, y: 0, n: 1 },
+    ]);
+    const i = foreman.choose(bot, 1);
+    expect(heapOf(i)).toBe(0);
+    expect(bot.hole).toBe(1);
+    expect(bot.setUpFor(world, nav, i), 'rock behind it').toBeNull();
+  });
+
+  it('leaves nothing on the drone of the coins it tried and turned down', () => {
+    // a heap against the far wall, past the east hole and worth much more, and one coin by the west hole
+    const east = wall(cave, 1);
+    const { foreman, bot, world, nav, heapOf } = laid(
+      [
+        { x: east - 1.5, y: 0, n: 10, across: 1.5 },
+        { x: -30, y: 8, n: 1 },
+      ],
+      { bot: [20, 0] },
+    );
+    const setUp = [...bot['setUp']];
+    const i = foreman.choose(bot, 1);
+    expect(heapOf(i)).toBe(1);
+    expect(bot.hole, 'the hole of the coin handed back, not of the last tried').toBe(0);
+    expect(bot['setUp']).toEqual(setUp);
+    bot.decide(DT, world, 0, nav, () => i, { bots: [bot], player: new Dozer(cave.solid(false), cave.grid) });
+    expect(bot['setUp']).toEqual(bot.setUpFor(world, nav, i));
+  });
+});
+
+describe('the heap the player is working', () => {
+  const two: Pile[] = [
+    { x: -26, y: 10, n: 30 },
+    { x: 26, y: 10, n: 30 },
+  ];
+  const picked = (player?: { x: number; y: number }) => {
+    const { foreman, bot, heapOf } = laid(two, { bot: [-4, 0], player });
+    return heapOf(foreman.choose(bot, 1));
+  };
+
+  it('counts for less while the player is by it, and is chosen as before with the player away or not told of', () => {
+    expect(picked(), 'the nearer, told of no player').toBe(0);
+    expect(picked({ x: -20, y: 0 })).toBe(1);
+    expect(picked({ x: 0, y: -30 })).toBe(0);
+    expect(picked({ x: -26, y: -20 }), 'thirty units off is away').toBe(0);
+  });
+
+  it('follows the player as it moves', () => {
+    const player = { x: 0, y: -30 };
+    const { foreman, bot, heapOf } = laid(two, { bot: [-4, 0], player });
+    expect(heapOf(foreman.choose(bot, 1))).toBe(0);
+    player.x = -24;
+    player.y = 6;
+    expect(heapOf(foreman.choose(bot, 1.1))).toBe(1);
   });
 });

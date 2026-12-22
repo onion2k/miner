@@ -217,8 +217,16 @@ export class Game {
 
     this.impacts = new Impacts(cave.cells, cave.grid, cave.spec);
     this.dozer.onRock = (tx, ty, square) => this.onRock(tx, ty, square);
-    // what the drones go for: the cave being cleared, and any chamber broken into off it
-    this.foreman = new Foreman(this.world, this.nav, this.bots, this.stock.origin, (from) => from !== NO_SOURCE);
+    // what the drones go for: the cave being cleared, and any chamber broken into off it, with the heap the player
+    // is by left mostly to the player
+    this.foreman = new Foreman(
+      this.world,
+      this.nav,
+      this.bots,
+      this.stock.origin,
+      (from) => from !== NO_SOURCE,
+      this.dozer,
+    );
     this.unlisten = economy.onChange((id) => this.changed(id));
   }
 

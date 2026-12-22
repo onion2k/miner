@@ -1,14 +1,14 @@
 {
   "thorough": {
-    "cave 1 minutes": 11.19,
-    "cave 2 minutes": 14.34,
-    "banked": 6701,
-    "purchases": 11.33
+    "cave 1 minutes": 9.44,
+    "cave 2 minutes": 13.8,
+    "banked": 6856,
+    "purchases": 11.67
   },
   "rusher": {
-    "cave 1 minutes": 8.56,
-    "cave 2 minutes": 4.07,
-    "banked": 4452,
-    "purchases": 8.83
+    "cave 1 minutes": 6.99,
+    "cave 2 minutes": 4.47,
+    "banked": 4467,
+    "purchases": 9
   }
 }

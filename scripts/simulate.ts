@@ -119,7 +119,7 @@ function runSeeded(opts: SimOptions, seed: number) {
   const rightOfWay = new RightOfWay();
   let t = 0;
   const works = (from: number) => from === 0 || (secret >= 0 && from === sources.chamber(secret));
-  const foreman = new Foreman(world, nav, bots, origin, works);
+  const foreman = new Foreman(world, nav, bots, origin, works, player);
   const choose = (bot: Bot) => foreman.choose(bot, t);
 
   // the player starts where the machine arrives, and unless it is hauling stays there, out of the way
@@ -128,7 +128,8 @@ function runSeeded(opts: SimOptions, seed: number) {
   player.y = at.y;
   // Hauling, it is the drones' own mind in the player's machine, as the autopilot's is, but blind to the drones:
   // handed none as traffic, it gives no way, and with a foreman of its own that knows of none, it goes for the
-  // coins they are after too. Nor does theirs know of it.
+  // coins they are after too. Nor does theirs know of it. Their foreman is told where the player is, as the game's
+  // is; this one is not, or it would be told to leave its own heap alone.
   let mind: Bot | null = null;
   if (opts.haul) {
     player.yaw = at.yaw;

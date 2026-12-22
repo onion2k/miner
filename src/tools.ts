@@ -50,6 +50,30 @@ const BURIED = 8;
 /** Worth this much or more, and a thing is worth setting up in the middle of a heap to push: a diamond, a gold bar. */
 const DEAR = 100;
 
+/*
+ * What the foreman weighs a load by. The figures are those of the prototype that was measured, in which three
+ * drones banked a half as much again in the Deep and a third more in the Warrens, and no less elsewhere.
+ */
+/** How many coins are looked at for each pick. */
+const TRIES = 64;
+/** How many coins a blade holds: what lies beyond that is left where it is, and is not to be counted. */
+const BLADE_HOLDS = 40;
+/** How many tiles of the way the blade is taken to gather from: the coin's own, and the next four down the way. */
+const GATHER = 5;
+/** Seconds a trip costs however short: turning, setting up, and backing away after. */
+const TRIP_SECONDS = 5;
+/** How much further the drive to a coin is than the straight line to it, and the pace it is made at, turns and all. */
+const ROUNDABOUT = 1.3,
+  DRIVE_PACE = 6.5;
+/** The pace of a drone with a load on its blade. */
+const PUSH_PACE = 5;
+/** More coins than this down the way is the thick of a heap, slow going to push through: it costs so many seconds. */
+const THICK = 60,
+  THICK_SECONDS = 4;
+/** A coin this near the player is taken for the heap being worked, and counts for only this much of its worth. */
+const PLAYERS_HEAP = 26,
+  PLAYERS_HEAP_COUNTS = 0.4;
+
 type BotState = 'seek' | 'approach' | 'push' | 'backUp' | 'retreat';
 
 /** Another machine, as traffic: where it is and going, who goes first among the robo-dozers, and how wide it is. */
@@ -520,9 +544,12 @@ export class Bot {
 
 /**
  * What the robo-dozers go for. They work the cave being cleared, and only
- * that. Its coins are listed now and then; a machine takes
- * the best of a handful, for value, company, nearness and how far it has to
- * go to the hole, and leaves alone what another machine is already after.
+ * that. Its coins are listed now and then; a machine takes, of a fair few of
+ * them, the load worth most for the time it takes: what the blade would gather
+ * down the way from that coin, over the drive to it and the push to the hole.
+ * It leaves alone what another machine is already after, and counts for less
+ * what lies by the player, so that the heap the player is working is mostly
+ * the player's.
  * In a cave with several holes each coin is for the hole it is nearest along
  * the floor, whichever machine takes it, and the machine keeps to that hole: in
  * a cave whose holes are a neck apart, it would otherwise turn for the nearer to where it stands.
@@ -530,6 +557,8 @@ export class Bot {
 export class Foreman {
   private workable: number[] = [];
   private listedAt = -Infinity;
+  /** What the listed coins on each tile are worth, as last listed. */
+  private readonly worth: Float32Array;
 
   constructor(
     private readonly world: World,
@@ -539,7 +568,11 @@ export class Foreman {
     private readonly origin: Uint8Array,
     /** Whether bodies from a place are the drones' to work: the cave being cleared, and what is broken into off it. */
     private readonly works: (from: number) => boolean,
-  ) {}
+    /** Where the player is, if the drones are to leave its heap be. */
+    private readonly player?: { readonly x: number; readonly y: number },
+  ) {
+    this.worth = new Float32Array(nav.crowd.length);
+  }
 
   /** The coin for a machine to go for, or -1 with nothing worth it; `now` is the game's clock, in seconds. */
   choose(bot: Bot, now: number): number {
@@ -548,6 +581,7 @@ export class Foreman {
       this.listedAt = now;
       nav.count(world.count, world.alive, world.x, world.y);
       this.workable = [];
+      this.worth.fill(0);
       for (let i = 0; i < world.count; i++) {
         // what the player's scoop holds is the player's, and is not lying for a drone to go after
         if (!world.alive[i] || world.carried[i] || !this.works(this.origin[i]) || world.z[i] < 0) continue;
@@ -555,16 +589,16 @@ export class Foreman {
         // on a belt, and on its way
         if (nav.onBelt(world.x[i], world.y[i]) || nav.onDrain(world.x[i], world.y[i])) continue;
         this.workable.push(i);
+        const t = nav.tileOf(world.x[i], world.y[i]);
+        if (t >= 0) this.worth[t] += KIND_VALUE[world.kind[i]];
       }
     }
     const { workable } = this;
     const n = workable.length;
     if (!n) return -1;
-    let best = -1,
-      bestScore = -Infinity,
-      bestHole = -1;
-    for (let k = 0, m = Math.min(n, 48); k < m; k++) {
-      const i = n <= 48 ? workable[k] : workable[(Math.random() * n) | 0];
+    const tried: { i: number; hole: number; rate: number }[] = [];
+    for (let k = 0, m = Math.min(n, TRIES); k < m; k++) {
+      const i = n <= TRIES ? workable[k] : workable[(Math.random() * n) | 0];
       // listed a moment ago, and taken up by the scoop since
       if (!world.alive[i] || world.carried[i] || bot.shuns(i)) continue;
       const x = world.x[i],
@@ -577,21 +611,67 @@ export class Foreman {
       // with one hole a coin is for it, and the machine takes the nearest drop, hole or belt, as it always did
       const hole = nav.holes.length > 1 ? nav.holeOf(x, y) : -1;
       if (hole < 0 && nav.holes.length > 1) continue;
-      const toDrop = nav.distance(nav.dropField(hole), x, y);
+      const field = nav.dropField(hole);
+      const toDrop = nav.distance(field, x, y);
       if (!Number.isFinite(toDrop)) continue;
-      // a coin with others round it is a load, and a stray on its own is a trip for one coin;
-      // one buried in the middle of a heap is turned down when the machine looks for where to set up
-      const crowd = Math.min(12, nav.crowd[nav.tileOf(x, y)]);
-      const score =
-        KIND_VALUE[world.kind[i]] * 3 + crowd * 2 - Math.hypot(x - bot.x, y - bot.y) * 0.3 - toDrop * TILE * 0.08;
-      if (score > bestScore) {
-        bestScore = score;
-        best = i;
-        bestHole = hole;
+      tried.push({ i, hole, rate: this.rate(bot, i, field, toDrop) });
+    }
+    if (!tried.length) {
+      bot.hole = -1;
+      return -1;
+    }
+    tried.sort((a, b) => b.rate - a.rate);
+    // The best of them that can be got behind. All of them are asked if need be, since a heap's best loads are often
+    // just inside it, with more heap where a machine would set up, and a dozen of those in a row is common.
+    // Asking needs the hole on the machine, and nothing else of it.
+    let pick = tried[0];
+    for (const t of tried) {
+      bot.hole = t.hole;
+      if (bot.setUpFor(world, nav, t.i)) {
+        pick = t;
+        break;
       }
     }
-    bot.hole = best >= 0 ? bestHole : -1;
-    return best;
+    // with none that can be, the best is handed over all the same, for the machine to find that out and shun it
+    bot.hole = pick.hole;
+    return pick.i;
+  }
+
+  /**
+   * What going for coin `i` is worth a second: what lies on the tiles the blade would go over down `field` from
+   * it, no more than a blade holds, against the time to drive there and push it `toDrop` tiles.
+   */
+  private rate(bot: Bot, i: number, field: Float32Array, toDrop: number): number {
+    const { world, nav } = this;
+    const x = world.x[i],
+      y = world.y[i];
+    let coins = 0,
+      worth = 0,
+      px = x,
+      py = y,
+      last = -1;
+    for (let k = 0; k < GATHER; k++) {
+      const t = nav.tileOf(px, py);
+      // where the way ends it goes no further, and that tile has been counted
+      if (t < 0 || t === last) break;
+      last = t;
+      coins += nav.crowd[t];
+      worth += this.worth[t];
+      const next = nav.ahead(field, px, py, 0.5, 1);
+      if (!next) break;
+      [px, py] = next;
+    }
+    // Of more than the blade holds it brings away its share, and the coin it set up behind for certain, which is
+    // what keeps a diamond in a heap of coins worth going for.
+    const load = coins > BLADE_HOLDS ? (worth * BLADE_HOLDS) / coins + KIND_VALUE[world.kind[i]] : worth;
+    const seconds =
+      TRIP_SECONDS +
+      (Math.hypot(x - bot.x, y - bot.y) * ROUNDABOUT) / DRIVE_PACE +
+      (toDrop * TILE) / PUSH_PACE +
+      (coins > THICK ? THICK_SECONDS : 0);
+    const { player } = this;
+    const theirs = player && Math.hypot(x - player.x, y - player.y) < PLAYERS_HEAP;
+    return ((theirs ? PLAYERS_HEAP_COUNTS : 1) * load) / seconds;
   }
 }
 

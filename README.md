@@ -17,6 +17,11 @@ waits. Drive into one and it is shoved aside at no cost to your speed, unless
 rock will not let it go. Stand still for two seconds and they go about their
 work, stepping round you.
 
+A drone goes for a load, not a coin: of the coins it looks at, the one with the
+most worth down its way to the hole, as much as a blade holds, for the time it
+takes to drive there and push it home. A heap you are by counts for less to
+them, so they tend to leave the one you are working to you.
+
 The run is five caves, one after another, and nothing refills them: the
 Hollow, then the South Gallery, the East Gallery, the North Vault and the West
 Gallery, each with dearer gems than the last. Every cave with a way out has a
