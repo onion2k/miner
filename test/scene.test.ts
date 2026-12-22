@@ -130,6 +130,22 @@ describe('the lights', () => {
     expect(lights.lights.count).toBe(3 + lights.lampsLit.length + 3);
   });
 
+  it('list the lamps that cast a shadow, where they are and which way, afresh each time', () => {
+    const lights = new SceneLights(256, 256);
+    for (let i = 0; i < 2; i++) lights.build(base());
+    expect(lights.casting).toHaveLength(lights.shadowed.length);
+    const l = lights.lights.get(lights.shadowed[0])!,
+      [cast] = lights.casting;
+    for (let k = 0; k < 3; k++) {
+      expect(cast.position[k]).toBeCloseTo(l.position[k], 4);
+      // the pool holds a unit vector; the shadow's matrix makes its own of whatever it is handed
+      expect(cast.direction[k] / Math.hypot(...cast.direction)).toBeCloseTo(l.direction![k], 4);
+    }
+    // the outer of the headlight's two cone angles, in degrees
+    expect(cast.outer).toBe(36);
+    expect(cast.radius).toBe(l.radius);
+  });
+
   it('add a drone’s two lights, the sealing line, the vein and the magnet when there are any', () => {
     const plain = new SceneLights(256, 256).build(base()).lights.count;
     const busy = new SceneLights(256, 256).build(

@@ -85,6 +85,16 @@ export interface GameState {
   minimap: MinimapView | null;
 }
 
+/** The frame as it stands drawn whole and drawn culled, and how the two differ: see `sight.ts`. */
+export interface SightCompared {
+  /** How many bytes of the two pictures differ, and by how much at most. */
+  different: number;
+  worst: number;
+  /** How many loose things each drew. */
+  whole: number;
+  seen: number;
+}
+
 /** A body in the cave. */
 export interface Body {
   slot: number;
@@ -191,6 +201,11 @@ export interface PushminerApi {
   project(x: number, y: number, z?: number): Point;
   /** What drawing a frame of the scene as it stands costs, in milliseconds. */
   measureFrame(): Promise<number>;
+  /**
+   * The frame as it stands, drawn twice into a texture of its own, with everything and with only what is in
+   * sight, and the clock still, so that the grain and the particles are the same in both.
+   */
+  compareSight(): Promise<SightCompared>;
   /** What one update of the map costs, view and draw, in milliseconds, averaged over `runs`. */
   measureMap(runs?: number): number;
   /** What each rung of coin detail cost when the game measured the machine at boot. */
@@ -227,6 +242,13 @@ export interface DebugHost {
   pressTip(): void;
   look(x: number, y: number, view: { azimuth?: number; polar?: number; radius?: number }): void;
   measureFrame(): Promise<number>;
+  /** The graphics device, and the format and size a frame is drawn in. */
+  gpu(): { device: GPUDevice; format: GPUTextureFormat; width: number; height: number };
+  /**
+   * The frame as it stands drawn into `view`, with the clock moved on by `dt`: everything, if `whole`, else
+   * what a player sees. How many loose things were drawn.
+   */
+  drawInto(view: GPUTextureView, whole: boolean, dt: number): number;
   measureMap(runs: number): number;
   calibration(): number[];
   setCoinDetail(level: number): void;
@@ -246,6 +268,48 @@ function seeded(n: number): () => number {
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 4294967296;
   };
+}
+
+/** A frame drawn whole and culled, and the two read back and compared, byte by byte. */
+async function compareSight(host: DebugHost): Promise<SightCompared> {
+  const { device, format, width, height } = host.gpu();
+  const target = device.createTexture({
+    label: 'sight target',
+    size: [width, height],
+    format,
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+  });
+  const view = target.createView();
+  // a row of a copy starts on a multiple of 256 bytes, so there may be some of nothing at the end of each
+  const stride = Math.ceil((width * 4) / 256) * 256;
+  const buffers = [0, 1].map(() =>
+    device.createBuffer({
+      label: 'sight read',
+      size: stride * height,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    }),
+  );
+  // both drawn and copied before anything is waited for, so that no frame of the page's own comes between them
+  const [whole, seen] = buffers.map((buffer, k) => {
+    const drew = host.drawInto(view, k === 0, 0);
+    const encoder = device.createCommandEncoder({ label: 'sight copy' });
+    encoder.copyTextureToBuffer({ texture: target }, { buffer, bytesPerRow: stride }, [width, height]);
+    device.queue.submit([encoder.finish()]);
+    return drew;
+  });
+  await Promise.all(buffers.map((b) => b.mapAsync(GPUMapMode.READ)));
+  const [a, b] = buffers.map((buffer) => new Uint8Array(buffer.getMappedRange()));
+  let different = 0,
+    worst = 0;
+  for (let y = 0; y < height; y++)
+    for (let i = y * stride, end = i + width * 4; i < end; i++)
+      if (a[i] !== b[i]) {
+        different++;
+        worst = Math.max(worst, Math.abs(a[i] - b[i]));
+      }
+  for (const buffer of buffers) buffer.destroy();
+  target.destroy();
+  return { different, worst, whole, seen };
 }
 
 export function createApi(host: DebugHost): PushminerApi {
@@ -424,6 +488,7 @@ export function createApi(host: DebugHost): PushminerApi {
     look: (x, y, view = {}) => host.look(x, y, view),
     project: (x, y, z = 0) => host.project(x, y, z),
     measureFrame: () => host.measureFrame(),
+    compareSight: () => compareSight(host),
     measureMap: (runs = 200) => host.measureMap(runs),
     get calibration() {
       return host.calibration();

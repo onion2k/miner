@@ -7,6 +7,9 @@
  * The groups are fixed once, and each frame only where everything is written
  * into them. It is handed the few things it does to the renderer as
  * functions, and never the renderer.
+ *
+ * Of the loose things, only what the frame can show is written, if it is told
+ * what that is (`sight.ts`).
  */
 import { mergeMeshes, type Mesh } from 'artshape-render/mesh/types';
 import { PATTERN_STRIDE, type GameGroup } from 'artshape-render/game/renderer';
@@ -14,7 +17,7 @@ import type { BeltSpec } from './cave';
 import { BLADE_AT, BLADE_RISE, TRACK_GAUGE, type Dozer } from './dozer';
 import { ANCHORS, bladeMesh, machineMeshes, scoopMesh, type MachineBody, type MachineMeshes } from './machine';
 import { bucketTilt } from './scoop';
-import { bar, box, coin, cylinder, gem, lump, moved, scaled, square } from './meshes';
+import { COIN_LADDER, bar, box, coin, cylinder, gem, lump, moved, scaled, square } from './meshes';
 import { hide, place, placeAlong, placePart, placeQuat, placeTipped } from './matrix';
 import type { LegPose } from './spider';
 import {
@@ -31,6 +34,7 @@ import {
 import { BAR, BARREL_KIND, BRICK_KIND, GEODE_KIND, KINDS, KIND_RADIUS, type World } from './physics';
 import { MATERIAL_STRIDE } from 'artshape-render/game/renderer';
 import { BRICK_SIZE } from './walls';
+import { inSight, type Sight } from './sight';
 
 /** What the moving scene does to the renderer. */
 export interface DynamicTarget {
@@ -78,6 +82,8 @@ export interface DynamicFrame {
   /** How far up the scoop's bucket is and how far through pouring, both 0 to 1; left out, down and level. */
   scoop?: { lift: number; dump: number };
   t: number;
+  /** What the frame can show, so that loose things outside it are not drawn; left out, everything is. */
+  sight?: Sight;
 }
 
 const TREAD_BARS = 9;
@@ -159,6 +165,10 @@ export class DynamicScene {
   private readonly barrelM: Float32Array;
   private readonly geodeM: Float32Array;
   private readonly barrelMat: Float32Array<ArrayBuffer>;
+  /** How many coins, gems, bars, bricks and geodes the last frame wrote, for whoever asks what was drawn. */
+  loose = 0;
+  /** How far each loose kind's mesh reaches from where its body is, which is what it is in sight by. */
+  private readonly reach = new Float32Array(KINDS);
 
   constructor(
     private readonly target: DynamicTarget,
@@ -286,6 +296,13 @@ export class DynamicScene {
         roughness: 0.98,
       })),
     ];
+    // from the meshes themselves, so that a shape made bigger is culled as bigger; the coins' at whichever rung
+    // of detail reaches furthest, since the rung is changed without coming back here
+    this.reach[0] = Math.max(...COIN_LADDER.map((_, level) => reachOf(coin(0.52, 0.26, level))));
+    this.reach.fill(reachOf(gemMesh), 1, 5);
+    this.reach[BAR] = reachOf(this.groups[BARS].mesh);
+    this.reach[BRICK_KIND] = reachOf(this.groups[RUBBLE].mesh);
+    this.reach[GEODE_KIND] = reachOf(this.groups[GEODES].mesh);
     target.setDynamic(this.groups);
   }
 
@@ -339,7 +356,7 @@ export class DynamicScene {
 
   /** Everything where it is this frame. How many bodies are awake, for the counters. */
   write(f: DynamicFrame): number {
-    const awake = this.bodies(f.world, f.brickGrade);
+    const awake = this.bodies(f.world, f.brickGrade, f.sight);
     this.barrels(f.world, f.barrel);
     this.machines(f);
     this.stripes(f.belts, f.t);
@@ -352,8 +369,8 @@ export class DynamicScene {
     return awake;
   }
 
-  private bodies(world: World, brickGrade: Uint8Array): number {
-    const { counts, rubble, coinM, gemM, rubbleM, geodeM } = this;
+  private bodies(world: World, brickGrade: Uint8Array, sight: Sight | undefined): number {
+    const { counts, rubble, coinM, gemM, rubbleM, geodeM, reach } = this;
     counts.fill(0);
     rubble.fill(0);
     let geodes = 0;
@@ -363,6 +380,11 @@ export class DynamicScene {
       if (!alive[i]) continue;
       if (!asleep[i]) awake++;
       const k = kind[i];
+      // the barrels are `barrels`'s to draw, all of them
+      if (k === BARREL_KIND) continue;
+      // What cannot be seen is not written. What is written stays in the order the bodies are in: two coins can tie
+      // in depth, and which is drawn first then says which shows, so sorting or parting them would change the picture.
+      if (sight && !inSight(sight, x[i], y[i], z[i], reach[k])) continue;
       if (k === BRICK_KIND) {
         const g = brickGrade[i] - 1;
         if (rubble[g] * 16 < rubbleM[g].length) placeQuat(rubbleM[g], rubble[g]++, x[i], y[i], z[i], q, i * 4);
@@ -376,12 +398,19 @@ export class DynamicScene {
       if (counts[k] * 16 >= m.length) continue;
       placeQuat(m, counts[k]++, x[i], y[i], z[i], q, i * 4);
     }
-    this.target.move(COINS, coinM, counts[0]);
-    for (let k = 1; k <= 4; k++) this.target.move(GEMS + k - 1, gemM[k], counts[k]);
-    this.target.move(BARS, gemM[BAR], counts[BAR]);
-    for (let g = 0; g < 3; g++) this.target.move(RUBBLE + g, rubbleM[g], rubble[g]);
-    this.target.move(GEODES, geodeM, geodes);
+    this.loose = 0;
+    this.hand(COINS, coinM, counts[0]);
+    for (let k = 1; k <= 4; k++) this.hand(GEMS + k - 1, gemM[k], counts[k]);
+    this.hand(BARS, gemM[BAR], counts[BAR]);
+    for (let g = 0; g < 3; g++) this.hand(RUBBLE + g, rubbleM[g], rubble[g]);
+    this.hand(GEODES, geodeM, geodes);
     return awake;
+  }
+
+  /** A group of loose things handed to the renderer: only what was written this frame, which may be none. */
+  private hand(group: number, matrices: Float32Array, n: number) {
+    this.loose += n;
+    this.target.move(group, matrices.subarray(0, n * 16), n);
   }
 
   /** The barrels where they are, each coloured for how it is. */
@@ -502,6 +531,14 @@ export class DynamicScene {
     this.target.move(POLE, this.poleM, flag ? 1 : 0);
     this.target.move(FLAG, this.flagM, flag ? FLAG_SLATS : 0);
   }
+}
+
+/** How far the furthest vertex of a mesh is from its origin. */
+function reachOf({ positions }: Mesh): number {
+  let far = 0;
+  for (let i = 0; i < positions.length; i += 3)
+    far = Math.max(far, Math.hypot(positions[i], positions[i + 1], positions[i + 2]));
+  return far;
 }
 
 /**

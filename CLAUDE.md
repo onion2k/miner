@@ -196,6 +196,8 @@ For anything new in the cave, check what it does:
   something away wakes what was by it (`WAKE_ROUND` in `game.ts`, `test/waking.test.ts`), and nothing across the cave
 - **caves:** in every cave and biome, the hollow included, and the last, which has no way out
 - **scale:** many at once, chains, at capacity (`KIND_CAPACITY`)
+- **drawn:** a new loose kind is culled by its mesh's reach (`src/sight.ts`, `test/scene-dynamic.test.ts`,
+  `smoke/sight.spec.ts`) and written in the order the bodies are in, never sorted: two that tie in depth would swap
 - **phone:** touch controls, narrow screen
 - **the end:** after the cave is done, with the vein running
 

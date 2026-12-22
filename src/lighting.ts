@@ -20,6 +20,7 @@ import { LightPool } from 'artshape-render/game/lights';
 import type { HoleSpec, Lamp } from './cave';
 import { HOLE_LAMP_HEIGHT, LAMP_BRIGHT, LAMP_LIGHTS, LAMP_REACH, lampsInView, type View } from './lamps';
 import { project } from './matrix';
+import type { CastingLamp } from './sight';
 import { beat, type FeatureLight } from './biomes';
 import type { Rgb } from './palette';
 
@@ -91,6 +92,8 @@ export class SceneLights {
   count = 0;
   /** The lights that cast a shadow, by index in the pool. */
   readonly shadowed: number[] = [];
+  /** The same lamps as they stand, for working out what their shadows can reach: see `sight.ts`. */
+  readonly casting: CastingLamp[] = [];
   /** The lamps lit near the eye this frame, nearest first. */
   readonly lampsLit: number[] = [];
   /** The biomes' lights lit near the eye this frame, nearest first. */
@@ -124,19 +127,27 @@ export class SceneLights {
     const { t, dozer } = s;
     lights.clear();
     shadowed.length = 0;
+    this.casting.length = 0;
     const c = Math.cos(dozer.yaw),
       sn = Math.sin(dozer.yaw);
     // the headlamps, where the machine's lenses are; the first casts a shadow
     ANCHORS.headlamps.forEach((lamp, k) => {
+      const position = onMachine(dozer, lamp),
+        direction: [number, number, number] = [c, sn, -0.2],
+        radius = 64,
+        outer = 36;
       const i = lights.add({
-        position: onMachine(dozer, lamp),
-        radius: 64,
+        position,
+        radius,
         colour: [1.0, 0.92, 0.7],
         intensity: 16,
-        direction: [c, sn, -0.2],
-        cone: [20, 36],
+        direction,
+        cone: [20, outer],
       });
-      if (k === 0) shadowed.push(i);
+      if (k === 0) {
+        shadowed.push(i);
+        this.casting.push({ position, direction, outer, radius });
+      }
     });
     // a small light over the cab, so the machine can be seen in the dark: it lights the dozer, not the floor
     lights.add({

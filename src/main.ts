@@ -37,6 +37,7 @@ import { stashBehind, wallTiles } from './walls';
 import { StaticScene } from './scene-static';
 import { DynamicScene, TREAD_PITCH } from './scene-dynamic';
 import { SceneLights } from './lighting';
+import { sightOf } from './sight';
 import { CameraRig, CAMERA_HOME } from './camera';
 import { calibrate, frameCost } from './calibrate';
 import { Hud, setupPad } from './hud';
@@ -498,7 +499,8 @@ async function main() {
     renderer.setEffects(lights.quads, lights.count);
   }
   let awake = 0;
-  function upload() {
+  /** Everything where it is, written. `whole` draws all of it, and not only what the frame can show. */
+  function upload(whole = false) {
     const { world, stock, dozer, bots, barrels } = game;
     awake = scene.write({
       world,
@@ -512,14 +514,28 @@ async function main() {
       barrel: (i) => (barrels.flashing(i) ? 'flash' : barrels.fuseLeft(i) !== null ? 'lit' : 'idle'),
       scoop: game.scoop,
       t: game.t,
+      // the sun's map wants what is off the screen, so in daylight everything is drawn; the lights are built first
+      sight: whole || daylight ? undefined : sightOf(cam, lights.casting),
     });
     tracks.clean();
   }
 
   // ---- how much coin this machine can draw ----
 
-  /** What a frame of the scene as it stands costs, drawn to a texture of our own rather than the canvas, so no wait to be shown is counted. */
-  async function measureFrame(): Promise<number> {
+  /** The frame as it stands, drawn into `view` and not onto the page, the clock moved on by `dt`. Whether it drew. */
+  function drawInto(view: GPUTextureView, dt: number, whole = false): boolean {
+    // outside `draw` the camera may have been moved and not yet worked out
+    cam.update();
+    lightUp();
+    upload(whole);
+    return renderer.frame(view, 'redraw', dt);
+  }
+
+  /**
+   * What a frame of the scene as it stands costs, drawn to a texture of our own rather than the canvas, so no wait
+   * to be shown is counted. `whole` draws all of it, seen or not.
+   */
+  async function measureFrame(whole = false): Promise<number> {
     const target = ctx.device.createTexture({
       label: 'calibration target',
       size: [width, height],
@@ -528,11 +544,7 @@ async function main() {
     });
     const view = target.createView();
     const cost = await frameCost(
-      () => {
-        lightUp();
-        upload();
-        return renderer.frame(view, 'redraw', 1 / 60);
-      },
+      () => drawInto(view, 1 / 60, whole),
       () => ctx.device.queue.onSubmittedWorkDone(),
     );
     target.destroy();
@@ -547,7 +559,9 @@ async function main() {
   else {
     hud.booting('measuring this machine…');
     await renderer.ready;
-    calibration = await calibrate(COIN_LADDER.length, RENDER_BUDGET_MS, setCoinDetail, measureFrame);
+    // Measured with everything drawn: at the way in hardly a coin is in sight, and a rung chosen by that view would
+    // be finer than the machine can draw at a heap.
+    calibration = await calibrate(COIN_LADDER.length, RENDER_BUDGET_MS, setCoinDetail, () => measureFrame(true));
   }
   console.info(
     `coins: ${COIN_LADDER[coinDetail].name}`,
@@ -875,7 +889,12 @@ async function main() {
       rig.follow[1] = y;
       for (let i = 0; i < 400; i++) orbit.update();
     },
-    measureFrame,
+    measureFrame: () => measureFrame(),
+    gpu: () => ({ device: ctx.device, format: ctx.format, width, height }),
+    drawInto(view, whole, dt) {
+      drawInto(view, dt, whole);
+      return scene.loose;
+    },
     measureMap,
     calibration: () => calibration,
     setCoinDetail,
