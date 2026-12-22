@@ -120,7 +120,8 @@ What to copy the shape of, when building something new:
 - **Test helpers:** `withSeed` in `test/helpers.ts` for chance from a seed,
   and `memoryStore` in `src/economy.ts` for a save that is not the player's.
 - **Gate tolerances:** the drone gate allows a quarter of the figure, or a
-  slack of one or two; the balance gate a fifth on minutes and purchases and
+  slack of up to two, 5% on what is banked, and 15% on what the hauling player delivers (`npm run sim -- --player haul`,
+  a model player blind to the drones: set `--drones 3` against `--drones 0` for what they cost the player); the balance gate a fifth on minutes and purchases and
   15% on the bank; the bench a fifth and 0.05 ms. A swing on 8 seeds is
   checked on another 8 with `npm run sim -- --cave <id> --seeds 9-16`.
 

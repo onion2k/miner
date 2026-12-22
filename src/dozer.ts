@@ -374,12 +374,10 @@ function closestOnSegments(
 }
 
 /**
- * Two machines, pushed out of each other. Both are kinematic, so neither
- * gives way to the other by mass: each takes half the overlap, loses most of
- * whatever speed was carrying it in, and is put back off the rock, which the
- * push may have shoved it into.
+ * Where two machines' bodies are nearest: the way from the second's nearest point to the first's, how far
+ * apart those two points are, and how near they can come before the machines are in each other.
  */
-export function separate(a: Dozer, b: Dozer) {
+function between(a: Dozer, b: Dozer) {
   const ends = (m: Dozer) => {
     const c = Math.cos(m.yaw),
       s = Math.sin(m.yaw),
@@ -393,10 +391,27 @@ export function separate(a: Dozer, b: Dozer) {
     pay = a0y + (a1y - a0y) * sa;
   const pbx = b0x + (b1x - b0x) * sb,
     pby = b0y + (b1y - b0y) * sb;
-  let nx = pax - pbx,
+  const nx = pax - pbx,
     ny = pay - pby;
-  let d = Math.hypot(nx, ny);
-  const reach = BODY_ROUND * (a.scale + b.scale);
+  return { nx, ny, d: Math.hypot(nx, ny), reach: BODY_ROUND * (a.scale + b.scale) };
+}
+
+/** Whether two machines are in each other, as they stand: what `separate` would push apart. */
+export function touching(a: Dozer, b: Dozer): boolean {
+  const { d, reach } = between(a, b);
+  return d < reach;
+}
+
+/**
+ * Two machines, pushed out of each other. Both are kinematic, so neither
+ * gives way to the other by mass: each takes half the overlap, loses most of
+ * whatever speed was carrying it in, and is put back off the rock, which the
+ * push may have shoved it into.
+ */
+export function separate(a: Dozer, b: Dozer) {
+  const apart = between(a, b);
+  let { nx, ny, d } = apart;
+  const { reach } = apart;
   if (d >= reach) return;
   if (d < 1e-4) {
     // one's spine lies across the other's: push apart along the line between their pivots

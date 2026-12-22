@@ -154,7 +154,7 @@ It needs a browser with WebGPU.
 
     npm run sim                                  # the south gallery, three drones, two minutes, seeds 1-8
     npm run sim -- --cave east-gallery --belt               # the east gallery, with its belt running
-    npm run sim -- --cave south-gallery --player patrol      # the player driving in and out through the drones
+    npm run sim -- --cave south-gallery --player haul        # a model player hauling loads, to see what the drones cost it
     npm run sim -- --cave north-vault --secret             # the north vault with its hidden chamber broken into
     npm run sim -- --drones 1 --seconds 300 --seeds 1-3 --each
 
@@ -164,6 +164,12 @@ run of the game is too much luck to tell a better drone from a worse one; eight
 seeds of this take seconds. It reports what was banked, how each push ended,
 and how much the drones got in each other's way — see the top of
 `scripts/sim.ts`.
+
+With `--player haul` the player's dozer is driven by the drones' own mind,
+hauling loads from the heaps to the hole and taking no notice of the drones. It
+reports, a minute, the coins it delivers, how long a drone is against it and how
+long one holds it up; set `--drones 3` against `--drones 0` for what drones cost
+the player. It is not a person, so it says nothing of how that feels.
 
 ## Keeping it working
 
@@ -199,9 +205,9 @@ heap, the dozer never ending up in rock, the way to the hole from every cave,
 the save and moving on from cave to cave, and that the drawn rock never
 stands over floor the dozer can drive on.
 
-The drone gate runs six scenarios, eight seeds each, side by side, and fails
-if what the drones bank, or how often they lose a load or get in each other's
-way, has got worse than `scripts/sim-baseline.json` by more than a tolerance.
+The drone gate runs nine scenarios, eight seeds each, side by side, and fails
+if what the drones bank, how often they lose a load or get in each other's
+way, or what they cost a hauling player, has got worse than `scripts/sim-baseline.json` by more than a tolerance.
 A run is the same from the same seed, so any change to the physics, cave or
 drones moves the figures; when a change makes them better, `--update` holds
 the next change to the better figures.

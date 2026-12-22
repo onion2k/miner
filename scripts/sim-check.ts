@@ -31,7 +31,9 @@ const SCENARIOS: Scenario[] = [
   { name: 'north, two holes, two drones', options: { cave: 'north-vault', drones: 2 } },
   { name: 'east with belt', options: { cave: 'east-gallery', belt: true } },
   { name: 'west with belt', options: { cave: 'west-gallery', belt: true } },
-  { name: 'south, player patrolling', options: { cave: 'south-gallery', patrol: true } },
+  { name: 'south, player hauling', options: { cave: 'south-gallery', haul: true } },
+  { name: 'north, player hauling', options: { cave: 'north-vault', haul: true } },
+  { name: 'west, player hauling', options: { cave: 'west-gallery', haul: true } },
   { name: 'north, chamber open', options: { cave: 'north-vault', secret: true } },
 ];
 
@@ -46,7 +48,11 @@ const HELD: { key: keyof SimRow; better: 'higher' | 'lower' | 'either'; share: n
   { key: 'lost', better: 'lower', share: 0.25, slack: 1 },
   { key: 'touching', better: 'lower', share: 0.25, slack: 2 },
   { key: 'held', better: 'lower', share: 0.25, slack: 2 },
-  { key: 'blocked', better: 'lower', share: 0.25, slack: 2 },
+  // what the drones cost a player hauling: coins it delivers, seconds a drone is against it, and seconds it is
+  // held up by one, each a minute; nothing where it is parked
+  { key: 'delivered', better: 'higher', share: 0.15 },
+  { key: 'beside', better: 'lower', share: 0.25, slack: 0.5 },
+  { key: 'heldUp', better: 'lower', share: 0.25, slack: 0.3 },
   { key: 'barsOut', better: 'higher', share: 0.1 },
   // the smaller of two holes' share of what was banked: a measurement, not a target, so a move either way is a change
   { key: 'holeShare', better: 'either', share: 0.25, slack: 0.03 },

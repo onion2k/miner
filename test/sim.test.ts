@@ -30,3 +30,37 @@ describe('the drone simulation', () => {
     expect(two.holeShare).toBeLessThanOrEqual(0.5);
   });
 });
+
+describe('the hauling player', () => {
+  const haul = { ...SIM_DEFAULTS, haul: true, drones: 0 };
+
+  it('delivers something with no drones about, and nothing is beside it or holds it up', () => {
+    const r = simulate({ ...haul, cave: 'hollow', seconds: 20 }, 1);
+    expect(r.delivered).toBeGreaterThan(0);
+    expect(r.beside).toBe(0);
+    expect(r.heldUp).toBe(0);
+  });
+
+  it('gives the same figures from the same seed', () => {
+    const options = { ...haul, cave: 'hollow', drones: 3, seconds: 20 };
+    const a = simulate(options, 2);
+    expect(a.delivered).toBeGreaterThan(0);
+    expect(simulate(options, 2)).toEqual(a);
+  });
+
+  it('reports what it delivers by the minute, not the run', () => {
+    // no push ends between the twentieth second and the twenty-second, so both runs delivered the same coins
+    const coins = (seconds: number) => (simulate({ ...haul, cave: 'hollow', seconds }, 1).delivered * seconds) / 60;
+    const short = coins(20);
+    expect(short).toBeGreaterThan(0);
+    expect(coins(22)).toBeCloseTo(short, 6);
+  });
+
+  it('has drones against it in the North Vault', () => {
+    const r = simulate({ ...haul, cave: 'north-vault', drones: 3, seconds: 20 }, 1);
+    // asked before the machines are pushed apart, this run has three and a half seconds a minute of it; asked
+    // after, when what is left is what the pushing could not undo, under one
+    expect(r.beside).toBeGreaterThan(2);
+    expect(r.heldUp).toBeGreaterThan(0);
+  });
+});
