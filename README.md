@@ -321,6 +321,7 @@ cave in one go: the Hollow cleared and driven out of with the keys, through the 
     src/scene-dynamic.ts  what moves, written each frame: bodies, machines, treads, stripes, pennant, track marks
     src/lighting.ts       each frame's lights and glows
     src/sight.ts          what a frame can show, by the camera and the lamp that casts, so that loose things out of sight are not drawn
+    src/spans.ts          a group that stands still sorted by the square of floor, so that a pass draws only the squares it sees
     src/camera.ts         the camera rig: fixed, chase and free
     src/calibrate.ts      how much coin this machine can draw
     src/minimap.ts        what the minimap shows, turned with the camera: the holes, the currents and the drains, the way out, the drones, what is left to bank, and the floor

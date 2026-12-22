@@ -5,9 +5,10 @@
  *
  * Built as groups for the renderer from the cave and what has become of it,
  * and built again whenever any of that changes: a wall hit, a lamp knocked
- * over. The rock and floor, which are slow to build, only when a chamber
- * has been broken into or the way out opened, which is all that changes their
- * shape; the rest is quick.
+ * over. The ground, which is slow to build, only when a chamber has been
+ * broken into or the way out opened, which is all that changes it; the rest
+ * is quick. The ground is handed over in spans, since there is far more of
+ * it than is seen at once.
  */
 import { FLOW_CRUST, FLOW_DRIFT, FLOW_RIPPLE, packFlow } from 'artshape-render/game/flow';
 import { MATERIAL_STRIDE, PATTERN_STRIDE, type GameGroup } from 'artshape-render/game/renderer';
@@ -20,6 +21,7 @@ import { box, collar, cone, cylinder, gem, lump, moved, pit } from './meshes';
 import { hide, identity, place, placePart } from './matrix';
 import { BAR_COLOUR, FLOOR_TONES, GEM_ALBEDO, ROCK_TONES, WALL_COLOUR, type Rgb } from './palette';
 import { BAR } from './physics';
+import { spanned } from './spans';
 import { buildTerrain, type Terrain } from './terrain';
 import {
   PROP_MESHES,
@@ -34,6 +36,12 @@ import {
   type PropKind,
 } from './biomes';
 import { BRICK_SIZE, standingBricks } from './walls';
+
+/**
+ * How wide a square of the ground is that is drawn or left out whole: 16 tiles. Squares of 32 and 48 units timed
+ * the same as this and cost more draws.
+ */
+const SPAN_SIDE = 64;
 
 /** The collar of a drain: a hole's, a shade darker, so the two are not taken for each other from the ends of a current. */
 const DRAIN_COLLAR: Rgb = [0.23, 0.16, 0.1];
@@ -92,8 +100,7 @@ export class StaticScene {
   private readonly flowLit: FeatureLight[];
   /** The lamps hanging over the holes, all together. */
   private readonly overHoles: [number, number][];
-  private terrain: (Terrain & { key: string; decor: Decor; runway: FeatureLight[]; features: FeatureLight[] }) | null =
-    null;
+  private terrain: { key: string; features: FeatureLight[]; ground: GameGroup[] } | null = null;
 
   constructor(private readonly cave: Cave) {
     this.holes = cave.holes.map((h) => ({
@@ -134,9 +141,14 @@ export class StaticScene {
     return this.terrain?.features ?? [];
   }
 
-  groups(state: StaticState): GameGroup[] {
+  /**
+   * Everything that does not move. `whole` gives the same groups in the same order without their spans, so that all
+   * of it is drawn: for measuring the machine, and for comparing with what is culled.
+   */
+  groups(state: StaticState, whole = false): GameGroup[] {
+    const ground = this.ground(state);
     return [
-      ...this.ground(state),
+      ...(whole ? ground.map(({ spans: _, ...group }) => group) : ground),
       // A hundredth under the floor: where it overlaps the floor the floor wins the depth test
       // outright, rather than the two fighting over which is drawn.
       ...this.holes.flatMap((hole, k): GameGroup[] => {
@@ -161,7 +173,11 @@ export class StaticScene {
     ];
   }
 
-  /** The rock and the floor, the stones and spires on them. */
+  /**
+   * The rock and the floor, the stones and spires on them, what grows in the biomes and the runway's fittings.
+   * Made with the terrain and handed over again as it is until the terrain is built again, so a wall hit places
+   * no stone. All but the fittings are in spans.
+   */
   private ground(state: StaticState): GameGroup[] {
     const key = state.secrets.map((r) => (r ? 1 : 0)).join('') + (state.open ? 'o' : '');
     if (this.terrain?.key !== key) {
@@ -170,9 +186,14 @@ export class StaticScene {
       const decor = decorate(spec, built.samples),
         runway = runwayFeatures(this.cave, state.open);
       // put together here, once, so the lighting is not handed a new list every frame
-      this.terrain = { key, ...built, decor, runway, features: [...decor.lights, ...runway, ...this.flowLit] };
+      const features = [...decor.lights, ...runway, ...this.flowLit];
+      this.terrain = { key, features, ground: this.laid(built, decor, runway) };
     }
-    const terrain = this.terrain;
+    return this.terrain.ground;
+  }
+
+  /** The groups of a ground just built. */
+  private laid(terrain: Terrain, decor: Decor, runway: readonly FeatureLight[]): GameGroup[] {
     const surface: GameGroup[] = terrain.groups.map((g) => {
       const c = groundTone(this.cave.spec, g.palette, g.rock, g.tone);
       return { mesh: g.mesh, matrices: identity(), materials: new Float32Array(c) };
@@ -207,12 +228,15 @@ export class StaticScene {
       );
       spireMat.set([top[0] * k, top[1] * k, top[2] * k, 0.85], i * MATERIAL_STRIDE);
     });
-    return [
-      ...surface,
+    const standing: GameGroup[] = [
       ...stones,
       { mesh: this.meshes.spire, matrices: spireM, materials: spireMat, count: terrain.spires.length },
-      ...this.props(terrain.decor),
-      ...this.fittings(terrain.runway),
+      ...this.props(decor),
+    ];
+    return [
+      ...surface.map((g) => spanned(g, SPAN_SIDE, 'triangles')),
+      ...standing.map((g) => spanned(g, SPAN_SIDE, 'placements')),
+      ...this.fittings(runway),
     ];
   }
 

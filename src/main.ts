@@ -336,8 +336,18 @@ async function main() {
   let mapView: MinimapView | null = null;
   let mapAt = 0;
   let staticScene = new StaticScene(cave);
+  /** Whether what the renderer holds of it is the whole, with no spans, so that all of it is drawn. */
+  let laidWhole = false;
+  const lay = (whole: boolean) => {
+    renderer.setStatic(staticScene.groups({ ...save, belts: game.running() }, whole));
+    laidWhole = whole;
+  };
+  /** Laid whole or in spans, as asked: it costs a few milliseconds, so only when it is not so already. */
+  const layAs = (whole: boolean) => {
+    if (whole !== laidWhole) lay(whole);
+  };
   const buildStatic = () => {
-    renderer.setStatic(staticScene.groups({ ...save, belts: game.running() }));
+    lay(false);
     // the map's floor follows the rock: a wall down, a chamber open, the way out open, a new cave
     hud.map.setFloor(floorImage(cave, game.world.solid));
     mapAt = 0;
@@ -524,6 +534,8 @@ async function main() {
 
   /** The frame as it stands, drawn into `view` and not onto the page, the clock moved on by `dt`. Whether it drew. */
   function drawInto(view: GPUTextureView, dt: number, whole = false): boolean {
+    // asked for every time, since a wall hit or a change of cave between two frames lays it in spans again
+    layAs(whole);
     // outside `draw` the camera may have been moved and not yet worked out
     cam.update();
     lightUp();
@@ -533,7 +545,7 @@ async function main() {
 
   /**
    * What a frame of the scene as it stands costs, drawn to a texture of our own rather than the canvas, so no wait
-   * to be shown is counted. `whole` draws all of it, seen or not.
+   * to be shown is counted. `whole` draws all of it, seen or not, and leaves the scene in spans again after.
    */
   async function measureFrame(whole = false): Promise<number> {
     const target = ctx.device.createTexture({
@@ -543,11 +555,14 @@ async function main() {
       usage: GPUTextureUsage.RENDER_ATTACHMENT,
     });
     const view = target.createView();
+    // laid before the timing starts, so that the laying is in none of it
+    layAs(whole);
     const cost = await frameCost(
       () => drawInto(view, 1 / 60, whole),
       () => ctx.device.queue.onSubmittedWorkDone(),
     );
     target.destroy();
+    layAs(false);
     return cost;
   }
   const forced = new URLSearchParams(location.search).get('coins');
@@ -559,8 +574,8 @@ async function main() {
   else {
     hud.booting('measuring this machine…');
     await renderer.ready;
-    // Measured with everything drawn: at the way in hardly a coin is in sight, and a rung chosen by that view would
-    // be finer than the machine can draw at a heap.
+    // Measured with everything drawn, the rock too: at the way in hardly a coin is in sight, and a rung chosen by that
+    // view would be finer than the machine can draw at a heap.
     calibration = await calibrate(COIN_LADDER.length, RENDER_BUDGET_MS, setCoinDetail, () => measureFrame(true));
   }
   console.info(

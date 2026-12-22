@@ -1,6 +1,6 @@
 # Draw only what is in view
 
-State: building, part 4 of 4.
+State: built, all four parts.
 
 Agreed 2026-12-22.
 
@@ -40,7 +40,7 @@ weak machines.
 - [x] **1. Pushminer: the coins and loose things out of view are not drawn**
 - [x] **2. artshape-render: a static group can be drawn in spans, each only where it is seen**
 - [x] **3. Pushminer: the pin moved to that release, and nothing else**
-- [ ] **4. Pushminer: the rock, stones and dressing handed over in spans**
+- [x] **4. Pushminer: the rock, stones and dressing handed over in spans**
 
 Parts 1 and 2 share no files and can be built side by side. 3 needs 2 released; 4 needs 3.
 
@@ -154,3 +154,26 @@ from 29% quicker to 34% slower, with the machine busy. Time it against v0.23.0 o
   not: the rock stays one mesh. It would be planned by itself.
 - Coarser rock or coins far off, or skipping what is hidden behind rock.
 - The coins and bricks that fall asleep in mid-air when a chamber or wall opens.
+
+## As built
+
+On artshape-render v0.51.0, 2026-12-22. The fastest frame on an M4 Pro in ms, the builds drawn in turn with nothing else
+on the GPU and every page but the one being measured held still: left drawing, the others make every figure too high.
+
+| Fastest frame, ms (triangles) | Before     | Part 1     | Part 4     |
+| ----------------------------- | ---------- | ---------- | ---------- |
+| Deep, at the hole             | 5.0 (8.1M) | 2.9 (2.7M) | 1.9 (0.3M) |
+| Deep, at the heaps            | 5.1 (8.1M) | 3.3 (3.3M) | 2.2 (0.9M) |
+| Deep, from as high as it goes | 6.1 (8.1M) | 4.6 (3.9M) | 3.7 (2.0M) |
+| Deep, plainest coins, hole    | 3.2 (3.1M) | 2.9 (2.7M) | 1.9 (0.3M) |
+| Warrens, at the hole          | 3.4 (3.5M) | 2.8 (1.8M) | 2.4 (0.8M) |
+| South Gallery, at the heaps   | 4.1 (3.8M) | 3.4 (2.1M) | 3.2 (1.6M) |
+
+- The move from v0.23.0 to v0.51.0 costs nothing by itself.
+- **The stones are not the same to the pixel.** Culled and whole are the same to the byte, but sorting the stones and
+  dressing by square changes which of two that touch is drawn where they tie in depth: one pixel in 5 of 126 views,
+  against the build before. The rock's own triangles, sorted, change nothing. Left whole, the stones would cost the Deep
+  0.2 to 0.4 ms.
+- Making a cave's ground takes longer, by 13 ms in the Deep (107 to 120): on entering it, and when a chamber or the way
+  out opens. A wall hit takes 0.2 ms there where it took 2.4, before the renderer is handed the scene.
+- Still not measured: any phone, slower machine or other browser.

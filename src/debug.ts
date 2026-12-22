@@ -85,7 +85,7 @@ export interface GameState {
   minimap: MinimapView | null;
 }
 
-/** The frame as it stands drawn whole and drawn culled, and how the two differ: see `sight.ts`. */
+/** The frame as it stands drawn whole and drawn culled, and how the two differ: see `sight.ts` and `spans.ts`. */
 export interface SightCompared {
   /** How many bytes of the two pictures differ, and by how much at most. */
   different: number;
@@ -246,7 +246,7 @@ export interface DebugHost {
   gpu(): { device: GPUDevice; format: GPUTextureFormat; width: number; height: number };
   /**
    * The frame as it stands drawn into `view`, with the clock moved on by `dt`: everything, if `whole`, else
-   * what a player sees. How many loose things were drawn.
+   * what a player sees. How many loose things were drawn. Whole is the rock too: it is drawn with no spans.
    */
   drawInto(view: GPUTextureView, whole: boolean, dt: number): number;
   measureMap(runs: number): number;

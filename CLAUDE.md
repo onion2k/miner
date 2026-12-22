@@ -197,7 +197,8 @@ For anything new in the cave, check what it does:
 - **caves:** in every cave and biome, the hollow included, and the last, which has no way out
 - **scale:** many at once, chains, at capacity (`KIND_CAPACITY`)
 - **drawn:** a new loose kind is culled by its mesh's reach (`src/sight.ts`, `test/scene-dynamic.test.ts`,
-  `smoke/sight.spec.ts`) and written in the order the bodies are in, never sorted: two that tie in depth would swap
+  `smoke/sight.spec.ts`) and written in the order the bodies are in, never sorted: two that tie in depth would swap; something new that
+  stands still and is big goes over in spans (`src/spans.ts`)
 - **phone:** touch controls, narrow screen
 - **the end:** after the cave is done, with the vein running
 

@@ -1,10 +1,13 @@
 /**
- * What is out of sight is not drawn, and the picture is the same for it: see `src/sight.ts`. Each view is drawn
- * whole and culled by `compareSight`, and not a byte of the two may differ. And the two cases in which all of it
- * is drawn are told by the instances of each draw, counted as the renderer makes it.
+ * What is out of sight is not drawn, and the picture is the same for it: see `src/sight.ts` for the loose things and
+ * `src/spans.ts` for the rock and what stands on it. Each view is drawn whole and culled by `compareSight`, and not
+ * a byte of the two may differ. And what is culled, and when all of it is drawn, are told by the draws, counted as
+ * the renderer makes them.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { buildCave } from '../src/cave';
 import { RUN } from '../src/caves';
+import { buildTerrain } from '../src/terrain';
 import type { SightCompared } from '../src/debug';
 import { ready, start, watch } from './pushminer';
 
@@ -141,42 +144,90 @@ test('draws the same picture on a phone, of walls broken, chambers opened and ba
   expect(problems).toEqual([]);
 });
 
-/** The instances of every draw made, from before the page's own scripts run until the test API is there or for ever. */
-async function counting(page: Page, only: 'booting' | 'always') {
-  await page.addInitScript((until) => {
-    const drawn: number[] = [];
-    (window as unknown as { drawn: number[] }).drawn = drawn;
-    const proto = GPURenderPassEncoder.prototype as unknown as {
-      drawIndexed: (this: GPURenderPassEncoder, indices: number, instances?: number) => void;
-    };
-    const draw = proto.drawIndexed;
-    proto.drawIndexed = function (indices, instances) {
-      // the test API is put on the page only once the machine has been measured
-      if (until === 'always' || !window.pushminer) drawn.push(instances ?? 1);
-      draw.call(this, indices, instances);
-    };
-  }, only);
+/**
+ * A draw the renderer made: how many indices and instances, and whether it was of a part of a group in spans, which
+ * it asks for by saying where to start, and of which of the two kinds. A group drawn whole says only how much.
+ */
+interface Draw {
+  indices: number;
+  instances: number;
+  part: 'triangles' | 'placements' | null;
+  /** Made before the test API was on the page, which is while the machine is measured. */
+  booting: boolean;
 }
 
-/** How many of the draws since `from` were of every coin in the cave at once. */
-const ofEveryCoin = (page: Page, from: number) =>
-  page.evaluate((since) => {
-    const coins = window.pushminer!.state().kinds.coin;
-    return (window as unknown as { drawn: number[] }).drawn.slice(since).filter((n) => n === coins).length;
-  }, from);
+/** Every draw made, from before the page's own scripts run. */
+async function counting(page: Page) {
+  await page.addInitScript(() => {
+    const drawn: Draw[] = [];
+    (window as unknown as { drawn: Draw[] }).drawn = drawn;
+    const proto = GPURenderPassEncoder.prototype as unknown as {
+      drawIndexed: (this: GPURenderPassEncoder, ...args: number[]) => void;
+    };
+    const draw = proto.drawIndexed;
+    proto.drawIndexed = function (...args) {
+      const [indices, instances = 1] = args;
+      drawn.push({
+        indices,
+        instances,
+        part: args.length > 3 ? 'placements' : args.length > 2 ? 'triangles' : null,
+        // the test API is put on the page only once the machine has been measured
+        booting: !window.pushminer,
+      });
+      draw.apply(this, args);
+    };
+  });
+}
+
+const drawsSoFar = (page: Page) => page.evaluate(() => (window as unknown as { drawn: Draw[] }).drawn.length);
+const drawsSince = (page: Page, from: number) =>
+  page.evaluate((since) => (window as unknown as { drawn: Draw[] }).drawn.slice(since), from);
+
+/** How many of the draws were of every coin in the cave at once. */
+const ofEveryCoin = async (page: Page, draws: readonly Draw[]) => {
+  const coins = await page.evaluate(() => window.pushminer!.state().kinds.coin);
+  return draws.filter((d) => d.instances === coins).length;
+};
+
+/** One frame stepped, and what was drawn for it. */
+const frameDrawn = async (page: Page) => {
+  const from = await drawsSoFar(page);
+  await page.evaluate(() => window.pushminer!.step(1));
+  return drawsSince(page, from);
+};
+
+/** The indices of the rock and floor drawn: those of the parts that are runs of triangles. */
+const rockIndices = (draws: readonly Draw[]) =>
+  draws.filter((d) => d.part === 'triangles').reduce((n, d) => n + d.indices, 0);
+
+test('draws only the squares of the rock in view, and does again after comparing', async ({ page }) => {
+  const problems = watch(page);
+  const spec = RUN.find((c) => c.id === 'deep')!;
+  const rock = buildTerrain(
+    buildCave(spec),
+    spec.secrets.map(() => false),
+  ).groups.reduce((n, g) => n + g.mesh.indices.length, 0);
+  await counting(page);
+  await start(page, { coins: 3, paused: true, save: { cave: spec.id } });
+  const before = await frameDrawn(page);
+  // the headlight's map, the occlusion's depth and the scene, all three together less than the whole rock once
+  expect(rockIndices(before)).toBeGreaterThan(0);
+  expect(rockIndices(before)).toBeLessThan(rock);
+  expect(before.some((d) => d.part === 'placements')).toBe(true);
+  await page.evaluate(() => window.pushminer!.compareSight());
+  const after = await frameDrawn(page);
+  expect(rockIndices(after)).toBeGreaterThan(0);
+  expect(rockIndices(after)).toBeLessThan(rock);
+  expect(problems).toEqual([]);
+});
 
 test('draws everything in daylight, where the sun’s map wants what is off the screen', async ({ page }) => {
   const problems = watch(page);
-  await counting(page, 'always');
+  await counting(page);
   const framed = async (query: string) => {
     await page.goto(`/?coins=3&paused=1${query}`);
     await ready(page);
-    const from = await page.evaluate(() => {
-      const before = (window as unknown as { drawn: number[] }).drawn.length;
-      window.pushminer!.step(1);
-      return before;
-    });
-    return ofEveryCoin(page, from);
+    return ofEveryCoin(page, await frameDrawn(page));
   };
   expect(await framed(''), 'in the dark, no draw has all the coins: the cave is bigger than the view').toBe(0);
   // the sun's map, the headlight's, the occlusion's depth and the scene
@@ -186,9 +237,14 @@ test('draws everything in daylight, where the sun’s map wants what is off the 
 
 test('draws everything while it measures the machine, so the coins are chosen for a heap', async ({ page }) => {
   const problems = watch(page);
-  await counting(page, 'booting');
+  await counting(page);
   await start(page, { coins: null, paused: true });
+  const measured = (await drawsSince(page, 0)).filter((d) => d.booting);
   // the headlight's map, the occlusion's depth and the scene, in each of the frames a rung is timed by
-  expect(await ofEveryCoin(page, 0)).toBeGreaterThanOrEqual(3 * 24);
+  expect(await ofEveryCoin(page, measured)).toBeGreaterThanOrEqual(3 * 24);
+  // and no part of anything: the rock and what stands on it are drawn whole too
+  expect(measured.filter((d) => d.part !== null)).toEqual([]);
+  // and in spans again for the frames that follow
+  expect(rockIndices(await frameDrawn(page))).toBeGreaterThan(0);
   expect(problems).toEqual([]);
 });

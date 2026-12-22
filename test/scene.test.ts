@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { checkSpans } from 'artshape-render/game/frustum';
+import type { GameGroup } from 'artshape-render/game/renderer';
 import { lookAt, multiply, perspective } from 'artshape-render/gpu/camera';
 import { CAMERA_HOME, CameraRig } from '../src/camera';
 import { SceneLights, type LightState } from '../src/lighting';
+import { biomeStyle, decorate } from '../src/biomes';
 import { StaticScene, type StaticState } from '../src/scene-static';
+import { buildTerrain } from '../src/terrain';
 import { holeLamps } from '../src/lamps';
 import { layBricks } from '../src/walls';
-import { caveOf } from './helpers';
+import { IDS, caveOf } from './helpers';
 
 /** The South Gallery: a wall, a chamber, a way out, and lamps. */
 const cave = caveOf('south-gallery');
@@ -97,6 +101,94 @@ describe('the static scene', () => {
       0,
     );
   });
+});
+
+describe('the ground in spans', () => {
+  const still = (c: ReturnType<typeof caveOf>, over: Partial<StaticState> = {}): StaticState => ({
+    open: false,
+    secrets: c.spec.secrets.map(() => false),
+    walls: c.spec.walls.map(() => false),
+    wallDamage: c.spec.walls.map(() => 0),
+    lampsBroken: [],
+    belts: [],
+    ...over,
+  });
+  const accepted = (g: GameGroup) => {
+    const capacity = g.matrices.length / 16;
+    checkSpans(g.spans!, {
+      triangles: g.mesh.indices.length / 3,
+      placements: Math.min(g.count ?? capacity, capacity),
+      dynamic: false,
+      sway: false,
+      clear: false,
+    });
+  };
+
+  it.each(IDS)('of %s: the surface, stones, spires and props, every one of them as the renderer takes it', (id) => {
+    const c = caveOf(id);
+    const built = buildTerrain(
+      c,
+      c.spec.secrets.map(() => false),
+      biomeStyle(c.spec),
+      false,
+    );
+    const kinds = new Set(decorate(c.spec, built.samples).props.map((p) => p.kind)).size;
+    const groups = new StaticScene(c).groups(still(c));
+    const inSpans = groups.filter((g) => g.spans);
+    for (const g of inSpans) accepted(g);
+    expect(inSpans.filter((g) => g.spans!.of === 'triangles')).toHaveLength(built.groups.length);
+    // three shapes of stone, the spires, and a group for each kind of prop
+    expect(inSpans.filter((g) => g.spans!.of === 'placements')).toHaveLength(3 + 1 + kinds);
+    // and they are the first of the list: what stands on the ground is left whole after it
+    expect(groups.slice(0, inSpans.length).every((g) => g.spans)).toBe(true);
+  });
+
+  /** The groups of the ground: the ones in spans, and the runway's fittings after them, which are kept with them. */
+  const ground = (groups: GameGroup[]) => groups.slice(0, groups.filter((g) => g.spans).length + 1);
+
+  it('hands over the same ground after a wall is hit, a lamp knocked over or a belt bought', () => {
+    const c = caveOf('east-gallery');
+    const s = new StaticScene(c);
+    const first = ground(s.groups(still(c)));
+    for (const over of [
+      { wallDamage: c.spec.walls.map(() => 1) },
+      { walls: c.spec.walls.map(() => true) },
+      { lampsBroken: [0] },
+      { belts: [0] },
+    ]) {
+      const after = ground(s.groups(still(c, over)));
+      expect(after).toHaveLength(first.length);
+      after.forEach((g, k) => expect(g, `group ${k}`).toBe(first[k]));
+    }
+  });
+
+  it('makes the ground again when a chamber is broken into or the way out opens', () => {
+    for (const over of [{ secrets: SECRETS.map((_, k) => k === 0) }, { open: true }]) {
+      const s = new StaticScene(cave);
+      const first = ground(s.groups(state()));
+      const after = ground(s.groups(state(over)));
+      after.forEach((g, k) => expect(g, `group ${k}`).not.toBe(first[k]));
+    }
+  });
+
+  it.each(IDS)(
+    'of %s: hands over the same groups in the same order with no spans when the whole is asked for',
+    (id) => {
+      const c = caveOf(id);
+      const s = new StaticScene(c);
+      const spans = s.groups(still(c)),
+        whole = s.groups(still(c), true);
+      expect(whole).toHaveLength(spans.length);
+      expect(spans.some((g) => g.spans)).toBe(true);
+      whole.forEach((g, k) => {
+        expect(g.spans, `${id} group ${k}`).toBeUndefined();
+        expect(g.mesh.indices).toEqual(spans[k].mesh.indices);
+        expect(g.matrices).toEqual(spans[k].matrices);
+        expect(g.materials).toEqual(spans[k].materials);
+        expect(g.count).toBe(spans[k].count);
+      });
+    },
+  );
 });
 
 describe('the lights', () => {
