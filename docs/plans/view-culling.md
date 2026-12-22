@@ -1,6 +1,6 @@
 # Draw only what is in view
 
-State: building, part 2 of 4.
+State: building, part 4 of 4.
 
 Agreed 2026-12-22.
 
@@ -38,8 +38,8 @@ weak machines.
 ## Parts
 
 - [x] **1. Pushminer: the coins and loose things out of view are not drawn**
-- [ ] **2. artshape-render: a static group can be drawn in spans, each only where it is seen**
-- [ ] **3. Pushminer: the pin moved to that release, and nothing else**
+- [x] **2. artshape-render: a static group can be drawn in spans, each only where it is seen**
+- [x] **3. Pushminer: the pin moved to that release, and nothing else**
 - [ ] **4. Pushminer: the rock, stones and dressing handed over in spans**
 
 Parts 1 and 2 share no files and can be built side by side. 3 needs 2 released; 4 needs 3.
