@@ -20,6 +20,7 @@ import {
   nearestHole,
   pastLeavingLine,
   tileCentre,
+  TILE,
   type Cave,
 } from './cave';
 import { Barrels, type Blast } from './barrels';
@@ -33,7 +34,16 @@ import type { Drive } from './input';
 import { lampOn, lampsHit } from './lamps';
 import { Nav } from './nav';
 import { Scoop } from './scoop';
-import { BARREL_KIND, BRICK_KIND, GEODE_KIND, KIND_RADIUS, makeWorld, type Pusher, type World } from './physics';
+import {
+  BARREL_KIND,
+  BRICK_KIND,
+  GEODE_KIND,
+  KIND_RADIUS,
+  makeWorld,
+  type Belt,
+  type Pusher,
+  type World,
+} from './physics';
 import { NO_SOURCE, Stock, capacityOf, lootHeap, type Capacity } from './stock';
 import { Tally } from './tally';
 import { BOT_SCALE, BOT_SPEC, Bot, Foreman, Fountain, beltOf } from './tools';
@@ -42,6 +52,12 @@ import { looseBricks } from './walls';
 
 /** How many steps the heaps settle for before anyone sees a cave, unless the cave's own content says otherwise. */
 export const SETTLE_STEPS = 90;
+/**
+ * How far past what has changed bodies are woken, in units: what leans on it, and the side of the heap over that. Over
+ * every belt of the run on six seeds, 4 leaves as few coins hanging as waking the whole cave did, 0 leaves more, and 9
+ * wakes twice as many for nothing.
+ */
+const WAKE_ROUND = 4;
 /** How often where the bricks and barrels lie is written into the save, in seconds. */
 const RECORD_EVERY = 1;
 
@@ -477,6 +493,7 @@ export class Game {
   private reshape() {
     const { world, economy } = this;
     const save = economy.save;
+    const was = world.solid;
     world.solid = this.cave.solid(save.open, save.secrets, save.walls);
     this.dozer.solid = world.solid;
     for (const b of this.bots) {
@@ -485,7 +502,29 @@ export class Game {
     }
     this.nav.rebuild(world.solid);
     this.runBelts();
+    // what leaned on rock that has gone is woken, or it would lean on nothing
+    const { grid } = this.cave;
+    for (let t = 0; t < was.length; t++) {
+      if (was[t] === world.solid[t]) continue;
+      const [x, y] = tileCentre(grid, t % grid.cols, (t / grid.cols) | 0);
+      world.wakeNear(x, y, TILE / 2 + WAKE_ROUND);
+    }
     this.events.staticChanged?.();
+  }
+
+  /** Wakes what lies along a belt that has just started: the belt wakes what is on it, but not the pile over that. */
+  private wakeAlong(belt: Belt) {
+    const beads = Math.ceil((belt.half * 2) / TILE);
+    for (let k = 0; k <= beads; k++) {
+      const along = -belt.half + (k / beads) * belt.half * 2;
+      this.world.wakeNear(belt.cx + belt.dx * along, belt.cy + belt.dy * along, belt.width / 2 + WAKE_ROUND);
+    }
+  }
+
+  /** Wakes what lies by the player's machine, for when what it pushes with has changed shape and may have held something up. */
+  private wakeRound() {
+    for (const p of this.pushers)
+      if (p.owner === this.dozer.owner) this.world.wakeNear(p.x, p.y, Math.hypot(p.hx, p.hy) + WAKE_ROUND);
   }
 
   /**
@@ -541,7 +580,11 @@ export class Game {
     }
   }
 
-  /** Something in the economy changed: the way out, a chamber, a wall, the end, or something bought. A game that has been left hears nothing. */
+  /**
+   * Something in the economy changed: the way out, a chamber, a wall, the end, or something bought. A game that has
+   * been left hears nothing. Only what the change could have moved is woken: the whole cave woken is a stutter, for
+   * every body in it is stepped until it lies down again.
+   */
   private changed(id: string) {
     if (this.left) return;
     const { stock, world } = this;
@@ -570,15 +613,18 @@ export class Game {
         // a bucket taken off sets down what it holds where it is, and is empty and down when it is put back
         const setDown = this.scoop.setDown();
         if (setDown) this.events.setDown?.(setDown);
+        this.wakeRound();
+      } else if (id === 'blade' || id === 'scoop') {
+        this.wakeRound();
       } else if (id.startsWith('belt:')) {
         this.runBelts();
+        this.wakeAlong(beltOf(this.cave.spec.belts.find((b) => `belt:${b.id}` === id)!.spec));
         this.events.staticChanged?.();
       } else if (id === 'drone') {
         this.bots.push(new Bot(world.solid, this.cave.grid, this.bots.length + 1, ...botHome(this.cave, 0)));
       }
       this.events.bought?.(id);
     }
-    world.wakeAll();
   }
 
   /** The rock in front of a hidden chamber, as the world centres of its tiles. */

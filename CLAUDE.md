@@ -192,6 +192,8 @@ For anything new in the cave, check what it does:
   a lit barrel, a brick, a gem, a geode; saved and reloaded with `drained`; the last
   coins of a cave going down a drain still open the way out)
 - **rock:** against walls and in corridors; never left in rock
+- **what lay on it:** the physics never wakes a body for losing what it lay on or leaned on, so a change that takes
+  something away wakes what was by it (`WAKE_ROUND` in `game.ts`, `test/waking.test.ts`), and nothing across the cave
 - **caves:** in every cave and biome, the hollow included, and the last, which has no way out
 - **scale:** many at once, chains, at capacity (`KIND_CAPACITY`)
 - **phone:** touch controls, narrow screen
