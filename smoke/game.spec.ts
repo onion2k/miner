@@ -162,6 +162,42 @@ test('boots with stages of the renderer turned off from the address, and the cav
   expect(problems).toEqual([]);
 });
 
+test('draws the shadow map of a sun only when there is one: in daylight, and never in the dark', async ({ page }) => {
+  // every pass the renderer begins, by the name it gives it, counted before the page's own scripts run
+  await page.addInitScript(() => {
+    const passes: Record<string, number> = {};
+    (window as unknown as { passes: Record<string, number> }).passes = passes;
+    const proto = GPUCommandEncoder.prototype as unknown as {
+      beginRenderPass: (this: GPUCommandEncoder, d: GPURenderPassDescriptor) => GPURenderPassEncoder;
+    };
+    const begin = proto.beginRenderPass;
+    proto.beginRenderPass = function (d) {
+      passes[d.label ?? ''] = (passes[d.label ?? ''] ?? 0) + 1;
+      return begin.call(this, d);
+    };
+  });
+  const problems = watch(page);
+  const drawn = async (query: string) => {
+    await page.goto(`/?coins=3&paused=1${query}`);
+    await ready(page);
+    return page.evaluate(() => {
+      const { passes } = window as unknown as { passes: Record<string, number> };
+      const of = (label: string) => passes[label] ?? 0;
+      const before = { sun: of('sun shadow'), spot: of('spot shadow 0') };
+      window.pushminer!.step(3);
+      return { sun: of('sun shadow') - before.sun, spot: of('spot shadow 0') - before.spot };
+    });
+  };
+  // the headlight's map is drawn either way, which is what says the passes are being counted
+  const dark = await drawn('');
+  expect(dark.spot, 'the headlight casts its shadows in the dark').toBeGreaterThan(0);
+  expect(dark.sun, 'and a sun that is not there casts none').toBe(0);
+  const day = await drawn('&day');
+  expect(day.sun, 'in daylight the sun casts its own, as often as the headlight does').toBe(day.spot);
+  expect(day.spot).toBeGreaterThan(0);
+  expect(problems).toEqual([]);
+});
+
 test('drives the dozer by the keyboard, and it leaves tracks', async ({ page }, info) => {
   const problems = watch(page);
   await start(page);

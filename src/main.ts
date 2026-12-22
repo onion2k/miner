@@ -127,7 +127,8 @@ async function main() {
       points: !off.has('points'),
       effects: off.has('effects') ? 0 : 1,
     };
-  if (asked.has('day')) renderer.look = { ...renderer.look, ambient: 1, sunColour: [1, 0.97, 0.92] };
+  const daylight = asked.has('day');
+  if (daylight) renderer.look = { ...renderer.look, ambient: 1, sunColour: [1, 0.97, 0.92] };
   const env = bakeEnvironment(ctx, 'studio', { size: 128, mips: 6 });
   renderer.setEnvironment(env.specular, env.brdf, env.mips);
   renderer.camera.fov = 42;
@@ -786,11 +787,15 @@ async function main() {
   function draw(dt: number) {
     const { dozer } = game;
     rig.update(dt, performance.now() / 1000, dozer);
-    const reach = orbit.distance * 1.1 + 20;
-    renderer.setSunShadow({
-      min: [rig.follow[0] - reach, rig.follow[1] - reach, -16],
-      max: [rig.follow[0] + reach, rig.follow[1] + reach, 14],
-    });
+    // a sun as black as the cave's casts nothing that can be seen, and its map is the whole cave drawn over again: only
+    // where there is daylight is there one to draw
+    if (daylight) {
+      const reach = orbit.distance * 1.1 + 20;
+      renderer.setSunShadow({
+        min: [rig.follow[0] - reach, rig.follow[1] - reach, -16],
+        max: [rig.follow[0] + reach, rig.follow[1] + reach, 14],
+      });
+    }
     lightUp();
     upload();
     renderer.frame(ctx.context.getCurrentTexture().createView(), 'redraw', dt);
