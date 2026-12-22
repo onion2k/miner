@@ -19,6 +19,8 @@
  *   touching   how often two drones were in each other, sampled ten times a second
  *   held       how much of the time a loaded drone was held up by another drone in front of it
  *   yielding   how much of the time drones were out of another's way rather than working
+ *   signals    with --player haul: how often a drone shows that it is making way, a drone a minute, and the seconds
+ *              the shortest of them showed
  *   player     with --player haul, each a minute: the coins it delivers, how long a drone is against it, and how
  *              long one holds it up; with --drones 0, what it does with no drones about
  *   chamber    with --secret: what came out of the hidden chamber, and how many of its gold bars
@@ -69,7 +71,8 @@ function line(r: Omit<SimRow, 'seed'>, haul: boolean, holes: number) {
     `banked ${f(r.banked).padStart(4)} (${f(r.share, 1)}%)  pushes: hole ${f(r.hole, 1)} belt ${f(r.belt, 1)} lost ${f(r.lost, 1)} backUp ${f(r.backUp, 1)}` +
     `  touching ${f(r.touching, 1)}  held ${f(r.held, 1)}%  yielding ${f(r.yielding, 1)}%` +
     (haul
-      ? `  player a minute: delivered ${f(r.delivered, 1)} beside ${f(r.beside, 2)} s held up ${f(r.heldUp, 2)} s`
+      ? `  player a minute: delivered ${f(r.delivered, 1)} beside ${f(r.beside, 2)} s held up ${f(r.heldUp, 2)} s` +
+        `  signals a drone a minute ${f(r.signals, 1)}, shortest ${Number.isFinite(r.shortest) ? `${f(r.shortest, 2)} s` : 'none'}`
       : '') +
     (holes > 1 ? `  hole share ${f(r.holeShare, 2)}` : '') +
     (r.bars ? `  chamber: ${f(r.fromChamber)} banked, ${f(r.barsOut, 1)} of ${f(r.bars)} bars` : '')
@@ -88,5 +91,6 @@ const rows = opts.seeds.map((seed) => {
   return r;
 });
 const mean = meanOf(rows);
-console.log(`  mean     ${line(mean, opts.haul, holes)}`);
+// the shortest of all the runs, and not their mean
+console.log(`  mean     ${line({ ...mean, shortest: Math.min(...rows.map((r) => r.shortest)) }, opts.haul, holes)}`);
 console.log(`  (${((performance.now() - started) / 1000).toFixed(1)} s)`);

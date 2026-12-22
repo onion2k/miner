@@ -14,7 +14,7 @@
  * Built into a pool of lights and a buffer of glows for whoever draws them;
  * nothing here draws.
  */
-import { ANCHORS } from './machine';
+import { ANCHORS, SIGNAL_BLUE } from './machine';
 import { EFFECT_STRIDE } from 'artshape-render/game/renderer';
 import { LightPool } from 'artshape-render/game/lights';
 import type { HoleSpec, Lamp } from './cave';
@@ -36,7 +36,18 @@ export interface Lit {
   yaw: number;
   /** The machine's size against the player's; left out, the player's. Its lights sit where its parts are, at that scale. */
   scale?: number;
+  /** A drone's, how strongly it shows that it is making way for the player, 0 to 1; left out, not at all. */
+  signal?: number;
 }
+
+/** A drone's beacon as it turns: its colour, and how far it reaches. */
+const BEACON: Rgb = [1.0, 0.45, 0.1],
+  BEACON_REACH = 9;
+/** Signalling, how much further the beacon reaches, and how bright it is at its fullest. */
+const SIGNAL_REACH = 7,
+  SIGNAL_BRIGHT = 9;
+/** How bright a signal is as it breathes, about once a second: up and down by a quarter, and never a flash. */
+const breathing = (t: number) => 0.75 + 0.25 * Math.sin(6 * t);
 
 /** A cracking floor, as it glows. */
 export interface Glowing {
@@ -209,13 +220,18 @@ export class SceneLights {
         direction: [bc, bs, -0.24],
         cone: [20, 36],
       });
-      // the beacon, turning
-      const beat = 0.5 + 0.5 * Math.sin(t * 6 + b.x);
+      // the beacon, turning; signalling, it goes over to the blue, reaches further and breathes instead
+      const beat = 0.5 + 0.5 * Math.sin(t * 6 + b.x),
+        k = b.signal ?? 0;
       lights.add({
         position: onMachine(b, ANCHORS.beacon),
-        radius: 9,
-        colour: [1.0, 0.45, 0.1],
-        intensity: 1 + 2 * beat,
+        radius: BEACON_REACH + SIGNAL_REACH * k,
+        colour: [
+          BEACON[0] + (SIGNAL_BLUE[0] - BEACON[0]) * k,
+          BEACON[1] + (SIGNAL_BLUE[1] - BEACON[1]) * k,
+          BEACON[2] + (SIGNAL_BLUE[2] - BEACON[2]) * k,
+        ],
+        intensity: (1 + 2 * beat) * (1 - k) + SIGNAL_BRIGHT * breathing(t) * k,
       });
     }
     for (const f of s.fountains) {
@@ -344,6 +360,15 @@ export class SceneLights {
           1.0,
           1.0,
         ]);
+    }
+    // a small glow round the beacon of each drone that is making way for the player
+    for (const b of s.bots) {
+      const k = b.signal ?? 0;
+      if (k <= 0 || n >= effectCapacity) continue;
+      const q = project(vp, ...onMachine(b, ANCHORS.beacon));
+      if (!q || Math.abs(q[0]) > 1.2 || Math.abs(q[1]) > 1.2) continue;
+      const level = breathing(t);
+      put([q[0], q[1], (4.5 / q[2]) * (0.7 + 0.3 * level), 1.1 * k * level, ...SIGNAL_BLUE, 1.9]);
     }
     this.count = n;
   }

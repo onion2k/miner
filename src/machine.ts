@@ -40,6 +40,12 @@ export const ANCHORS = {
 };
 
 /**
+ * The colour a drone turns, beacon and body, while it is making way for the player. Changing the beacon alone was
+ * tried: the player's headlights wash a lamp of another colour out on a white drone, all but wholly on ice.
+ */
+export const SIGNAL_BLUE: V3 = [0.1, 0.45, 1.0];
+
+/**
  * What the drawn machine may reach: ahead to the blade's face, back to the
  * step, out to the tracks' outer edge, and up to the tip of a drone's aerial. The
  * physics' hull box is inside this, and the capsule that keeps two machines

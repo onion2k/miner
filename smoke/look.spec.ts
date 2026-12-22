@@ -568,6 +568,49 @@ test.describe('what it looks like', () => {
     expect(problems).toEqual([]);
   });
 
+  // blue where it was white, with a glow at its beacon: a drone on the road of a loaded machine, seen to be making way
+  test('a drone making way for the player, in the warrens', async ({ page }) => {
+    const problems = watch(page);
+    await begin(page, inCave('warrens', { drones: 1 }));
+    const signal = await page.evaluate(() => {
+      const api = window.pushminer!;
+      api.pause();
+      api.step(60);
+      const hole = api.content().hole;
+      api.teleport(hole.x, hole.y - 30, Math.PI / 2);
+      api.step(1);
+      const { x, y, yaw } = api.state().dozer;
+      // a load before the blade, which makes the road the way to the hole
+      api
+        .bodies('coin')
+        .slice(-12)
+        .forEach((coin, k) => {
+          const along = 5.5 + (k % 3) * 0.7,
+            across = ((k / 3) | 0) - 1.5;
+          api.place(
+            coin.slot,
+            x + Math.cos(yaw) * along - Math.sin(yaw) * across,
+            y + Math.sin(yaw) * along + Math.cos(yaw) * across,
+            0.6,
+          );
+        });
+      api.placeDrone(0, x + Math.cos(yaw) * 14, y + Math.sin(yaw) * 14, yaw);
+      api.drive(0.5, 0);
+      for (let f = 0; f < 120 && api.state().bots[0].signal < 1; f++) api.step(1);
+      // on a little, so that the two stand apart
+      api.step(30);
+      const d = api.state().dozer,
+        b = api.state().bots[0];
+      api.look((d.x + b.x) / 2, (d.y + b.y) / 2, { azimuth: 0.7, polar: 0.9, radius: 34 });
+      api.step(1);
+      return api.state().bots[0].signal;
+    });
+    expect(signal, 'signalling').toBe(1);
+    await hideStats(page);
+    await expect(cave(page)).toHaveScreenshot('making-way.png', CANVAS_ONLY);
+    expect(problems).toEqual([]);
+  });
+
   // the foot of the rock, up close, in every cave: where the floor meets the wall, and what lies there
   for (const [name, id] of [
     ['hollow', 'hollow'],

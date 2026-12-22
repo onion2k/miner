@@ -153,6 +153,10 @@ function runSeeded(opts: SimOptions, seed: number) {
     beside = 0,
     heldUp = 0;
   const was = bots.map((b) => b.state);
+  // how many signals the drones have begun, how many frames each drone's has been showing, and the fewest any took
+  let signals = 0,
+    briefest = Infinity;
+  const showing = bots.map(() => 0);
   const pushers: Pusher[] = [],
     botPushers: Pusher[] = [];
 
@@ -172,6 +176,14 @@ function runSeeded(opts: SimOptions, seed: number) {
     const road = rightOfWay.step(DT, player, world.loads[0] ?? 0, nav);
     const traffic = { bots, player, road };
     for (const b of bots) b.update(DT, world, world.loads[b.dozer.owner] ?? 0, nav, choose, traffic);
+    bots.forEach((b, i) => {
+      if (b.signal > 0) {
+        if (!showing[i]++) signals++;
+      } else if (showing[i]) {
+        briefest = Math.min(briefest, showing[i]);
+        showing[i] = 0;
+      }
+    });
 
     // how each push ended, from the state it went to next
     bots.forEach((b, i) => {
@@ -259,6 +271,10 @@ function runSeeded(opts: SimOptions, seed: number) {
     delivered: perMinute(delivered),
     beside: perMinute(beside),
     heldUp: perMinute(heldUp),
+    // signals a drone a minute, and the seconds the shortest was showing; one still showing at the end is not
+    // counted a short one, and with none finished there is no shortest
+    signals: perMinute(signals) / Math.max(1, bots.length),
+    shortest: briefest * DT,
     fromChamber,
     barsOut,
     bars: loot ? (loot.gems.find(([k]) => k === BAR)?.[1] ?? 0) : 0,

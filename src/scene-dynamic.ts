@@ -15,7 +15,15 @@ import { mergeMeshes, type Mesh } from 'artshape-render/mesh/types';
 import { PATTERN_STRIDE, type GameGroup } from 'artshape-render/game/renderer';
 import type { BeltSpec } from './cave';
 import { BLADE_AT, BLADE_RISE, TRACK_GAUGE, type Dozer } from './dozer';
-import { ANCHORS, bladeMesh, machineMeshes, scoopMesh, type MachineBody, type MachineMeshes } from './machine';
+import {
+  ANCHORS,
+  SIGNAL_BLUE,
+  bladeMesh,
+  machineMeshes,
+  scoopMesh,
+  type MachineBody,
+  type MachineMeshes,
+} from './machine';
 import { bucketTilt } from './scoop';
 import { COIN_LADDER, bar, box, coin, cylinder, gem, lump, moved, scaled, square } from './meshes';
 import { hide, place, placeAlong, placePart, placeQuat, placeTipped } from './matrix';
@@ -60,9 +68,10 @@ export interface DynamicOptions {
   trackPages: readonly Float32Array[];
 }
 
-/** A drone as it is drawn: its machine. */
+/** A drone as it is drawn: its machine, and how strongly it shows that it is making way for the player, 0 to 1. */
 export interface DrawnBot {
   dozer: Dozer;
+  signal: number;
 }
 
 export interface DynamicFrame {
@@ -126,6 +135,9 @@ const METAL_ALBEDO: Rgb = [0.6, 0.62, 0.66],
   GLASS_ALBEDO: Rgb = [0.2, 0.32, 0.42],
   GLASS_ROUGHNESS = 0.06,
   DARK_ALBEDO: Rgb = [0.15, 0.15, 0.17];
+/** A drone's body as it goes about its business: white, and its roughness, which a signal leaves as it is. */
+const BOT_ALBEDO: Rgb = [0.88, 0.9, 0.92],
+  BOT_ROUGHNESS = 0.45;
 /** A barrel's colour standing, lit, and in a flash; roughness last. */
 const BARREL_IDLE = [...BARREL_COLOUR, 0.5],
   BARREL_LIT = [0.8, 0.12, 0.06, 0.4],
@@ -146,6 +158,8 @@ export class DynamicScene {
   private bladeWidth: number;
   private scoopFitted: boolean;
   private readonly botM: Float32Array;
+  /** Each drone's colour and roughness, for its body. */
+  private readonly botMat: Float32Array<ArrayBuffer>;
   private readonly treadM: Float32Array;
   /** The machine's parts as it stands now, for whoever asks what is painted and what is not. */
   machineParts: MachineMeshes;
@@ -186,6 +200,8 @@ export class DynamicScene {
     this.geodeM = new Float32Array(Math.max(1, kindCapacity[GEODE_KIND]) * 16);
     this.treadM = new Float32Array((1 + bots) * TREAD_BARS * 2 * 16);
     this.botM = new Float32Array(bots * 16);
+    this.botMat = new Float32Array(bots * MATERIAL_STRIDE);
+    for (let i = 0; i < bots; i++) this.colourBot(i, 0);
 
     const machine = machineMeshes();
     this.machineParts = machine;
@@ -214,7 +230,7 @@ export class DynamicScene {
         roughness: 0.8,
       },
       // the robo-dozers: the same parts, white where the player's are painted, with their beacon and aerial in orange
-      { mesh: machine.paint, matrices: this.botM, count: 0, albedo: [0.88, 0.9, 0.92], roughness: 0.45 },
+      { mesh: machine.paint, matrices: this.botM, materials: this.botMat, count: 0 },
       {
         mesh: mergeMeshes([machine.dark, machine.drone]),
         matrices: this.botM,
@@ -477,8 +493,19 @@ export class DynamicScene {
     this.groups[LEGS_GROUP].count = bones;
     target.move(LEGS_GROUP, this.legM, bones);
     const s = this.options.botScale;
-    bots.forEach(({ dozer: b }, i) => placePart(this.botM, i, b.x, b.y, 0, b.yaw, 0, 0, 0, 0, 0, s, s, s));
+    bots.forEach(({ dozer: b, signal }, i) => {
+      placePart(this.botM, i, b.x, b.y, 0, b.yaw, 0, 0, 0, 0, 0, s, s, s);
+      this.colourBot(i, signal);
+    });
     for (const g of [BOT_HULL, BOT_DARK, BOT_METAL, BOT_GLASS, BOT_BLADE]) target.move(g, this.botM, bots.length);
+    if (bots.length) target.tint(BOT_HULL, this.botMat);
+  }
+
+  /** A drone's body, as far from white towards the signal's blue as it is signalling. */
+  private colourBot(i: number, signal: number) {
+    const o = i * MATERIAL_STRIDE;
+    for (let c = 0; c < 3; c++) this.botMat[o + c] = BOT_ALBEDO[c] + (SIGNAL_BLUE[c] - BOT_ALBEDO[c]) * signal;
+    this.botMat[o + 3] = BOT_ROUGHNESS;
   }
 
   /** The bars across each running belt, carried along it. */

@@ -33,6 +33,17 @@ describe('the invariants of a run', () => {
     expect(checkInvariants(game).join('\n')).toContain('the game is in hollow and the save in south-gallery');
   });
 
+  it('notice a drone’s signal that is not from nothing to full', () => {
+    const game = gameIn('south-gallery', { drones: 2 });
+    expect(checkInvariants(game)).toEqual([]);
+    game.bots[1].signal = 1.5;
+    expect(checkInvariants(game).join('\n')).toContain('a signal out of range: drone 2 at 1.5');
+    game.bots[1].signal = -0.1;
+    expect(checkInvariants(game).join('\n')).toContain('a signal out of range');
+    game.bots[1].signal = NaN;
+    expect(checkInvariants(game).join('\n')).toContain('a signal out of range');
+  });
+
   it('notice a list of the cave that is not the cave’s size', () => {
     withSeed(2, () => {
       const game = gameIn('south-gallery');

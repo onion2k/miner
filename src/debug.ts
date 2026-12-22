@@ -73,7 +73,8 @@ export interface GameState {
   live: number;
   kinds: Record<string, number>;
   dozer: { x: number; y: number; yaw: number; speed: number };
-  bots: { x: number; y: number; yaw: number; state: string; yielding: boolean }[];
+  /** `signal` is how strongly it shows that it is making way for the player, 0 to 1. */
+  bots: { x: number; y: number; yaw: number; state: string; yielding: boolean; signal: number }[];
   barrels: { count: number; lit: number[] };
   /** How many geodes still stand whole, and how many gems from cracked ones still lie in the cave. */
   geodes: { count: number; gems: number };
@@ -372,7 +373,14 @@ export function createApi(host: DebugHost): PushminerApi {
         live: g.world.live,
         kinds,
         dozer: { x: g.dozer.x, y: g.dozer.y, yaw: g.dozer.yaw, speed: g.dozer.speed },
-        bots: g.bots.map((b) => ({ x: b.x, y: b.y, yaw: b.yaw, state: b.state, yielding: b.yielding })),
+        bots: g.bots.map((b) => ({
+          x: b.x,
+          y: b.y,
+          yaw: b.yaw,
+          state: b.state,
+          yielding: b.yielding,
+          signal: b.signal,
+        })),
         barrels: { count: g.stock.kinds[BARREL_KIND], lit: g.barrels.lit },
         geodes: {
           count: g.stock.kinds[GEODE_KIND],
