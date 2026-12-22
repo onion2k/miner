@@ -139,13 +139,6 @@ export function checkInvariants(game: Game): string[] {
     .map(({ m, j }) => `${j ? `drone ${j}` : 'the dozer'} at ${m.x.toFixed(1)},${m.y.toFixed(1)}`);
   report('a machine in the rock', stuck);
 
-  // what the drones show of making way, which the picture is mixed by
-  const signals = game.bots
-    .map((b, j) => ({ signal: b.signal, j }))
-    .filter(({ signal }) => !(signal >= 0 && signal <= 1))
-    .map(({ signal, j }) => `drone ${j + 1} at ${signal}`);
-  report('a signal out of range', signals);
-
   // the bank, and where the player has got to
   if (!Number.isFinite(save.bank) || save.bank < 0) out.push(`the bank: ${save.bank}`);
   if (!Number.isInteger(save.scoop) || save.scoop < 0 || save.scoop > SCOOP_SIZES) out.push(`the scoop: ${save.scoop}`);

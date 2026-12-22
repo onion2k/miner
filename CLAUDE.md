@@ -114,8 +114,6 @@ What to copy the shape of, when building something new:
   drone off it. `Game.step` works it out once a frame and hands it over in `Traffic`, as `scripts/simulate.ts` does;
   `Bot.giveWay` minds it before all else. `separate` gives the whole of an overlap to the drone, so the player shoves it
   aside at no cost, and shares only what rock leaves over. Tests in `test/right-of-way.test.ts` and `test/dozer.test.ts`.
-  A drone making way for the player shows it (`Bot.signal`, drawn blue, read by nothing that decides): tests there, in
-  `test/sim.test.ts` and `test/machine.test.ts`, and the picture `making-way`.
 - **What a drone goes for:** `Foreman.choose` in `src/tools.ts` tries 64 coins and rates each by the worth its blade would
   gather down the way, over the seconds the trip takes, and hands back the best that can be got behind. It is handed the
   player, to count the heap by it for less; the hauling player's own foreman in `scripts/simulate.ts` is not. That player

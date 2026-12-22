@@ -13,10 +13,9 @@ Drones keep out of your way. Your road is cleared before you get there: with a
 load it is the way to the hole, a little way up it and round its corners, and
 without one it is where you will be in two seconds. A drone on it moves off to
 the side, or in a corridor goes on ahead of you, and one about to cross it
-waits; whichever it does, it turns blue while it is making way for you. Drive
-into one and it is shoved aside at no cost to your speed, unless rock will not
-let it go. Stand still for two seconds and they go about their work, stepping
-round you.
+waits. Drive into one and it is shoved aside at no cost to your speed, unless
+rock will not let it go. Stand still for two seconds and they go about their
+work, stepping round you.
 
 A drone goes for a load, not a coin: of the coins it looks at, the one with the
 most worth down its way to the hole, as much as a blade holds, for the time it

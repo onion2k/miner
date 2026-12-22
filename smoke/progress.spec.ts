@@ -191,14 +191,10 @@ test('the run: lamps, barrels, a drone, the horn, the way out, the swap, a chamb
   await play(page, 30, 'a drone on the road');
   // with one drone about there is no other machine to make way for, so this is the road's doing and not its own
   expect(await page.evaluate(() => window.pushminer!.state().bots[0].yielding), 'making way').toBe(true);
-  expect(await page.evaluate(() => window.pushminer!.state().bots[0].signal), 'and showing it').toBe(1);
   await play(page, 120, 'a drone getting off the road');
   // clear of it, with the machine still ten units short of where the drone is: half the two widths is 6.25
   expect(await offLine(), 'and off it').toBeGreaterThan(6.25);
   await page.evaluate(() => window.pushminer!.release());
-  // the machine at a stand has no road two seconds on, and the signal goes out soon after
-  await play(page, 60 * 5, 'the player stopped');
-  expect(await page.evaluate(() => window.pushminer!.state().bots[0].signal), 'and the signal out').toBe(0);
 
   // the horn
   await page.evaluate(() => {

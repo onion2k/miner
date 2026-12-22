@@ -74,18 +74,6 @@ const THICK = 60,
 const PLAYERS_HEAP = 26,
   PLAYERS_HEAP_COUNTS = 0.4;
 
-/*
- * The signal a drone gives that it is making way for the player, in seconds: how long it takes to come up, how
- * long it stays up after the drone last made way, and how long it takes to go out. A drone makes way in bursts of
- * a frame or two, so shown as it happens it would flicker: without the hold, nine signals in ten were over
- * inside a fifth of a second.
- */
-export const SIGNAL_RISE = 0.1,
-  SIGNAL_HOLD = 0.5,
-  SIGNAL_FADE = 0.25;
-/** A sum of frames comes short of a round figure by a hair, or over it, and a signal is to be all the way or nothing. */
-const HAIR = 1e-9;
-
 type BotState = 'seek' | 'approach' | 'push' | 'backUp' | 'retreat';
 
 /** Another machine, as traffic: where it is and going, who goes first among the robo-dozers, and how wide it is. */
@@ -212,17 +200,7 @@ export class Bot {
    * knows which cave is being worked and what the other machines are after.
    */
   update(dt: number, world: World, load: number, nav: Nav, choose: (bot: Bot) => number, traffic: Traffic) {
-    this.madeWay = false;
     this.dozer.update(dt, this.decide(dt, world, load, nav, choose, traffic), this.spec(), load);
-    this.showSignal(dt);
-  }
-
-  /** Move the signal on by a step of the game's own time, so that it stops when the game does. */
-  private showSignal(dt: number) {
-    this.sinceMadeWay = this.madeWay ? 0 : this.sinceMadeWay + dt;
-    const lit = this.sinceMadeWay <= SIGNAL_HOLD + HAIR;
-    const next = this.signal + (lit ? dt / SIGNAL_RISE : -dt / SIGNAL_FADE);
-    this.signal = next >= 1 - HAIR ? 1 : next <= HAIR ? 0 : next;
   }
 
   /** What to do with the controls this step, without doing it: for a machine something else drives, the player's. */
@@ -376,15 +354,6 @@ export class Bot {
   /** Whether it is out of another machine's way this moment, rather than about its own business. */
   yielding = false;
 
-  /**
-   * How strongly it shows that it is making way for the player, 0 to 1: for whoever draws it, and read by nothing
-   * that decides what a drone does.
-   */
-  signal = 0;
-  /** Whether this step it made way for the player, and how long ago it last did. */
-  private madeWay = false;
-  private sinceMadeWay = Infinity;
-
   /** Who goes first among the robo-dozers: one bringing a load back to the hole, then the rest. */
   get priority(): number {
     return this.state === 'push' ? 1 : 0;
@@ -430,7 +399,6 @@ export class Bot {
         this.headway();
         this.empty = 0;
         this.yielding = true;
-        this.madeWay = true;
         return off;
       }
     }

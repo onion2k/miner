@@ -1,6 +1,9 @@
 # A drone shows when it is making way for you
 
-State: built, both parts, 2026-12-22. Not yet played by a person.
+State: built, and taken out again the same day, 2026-12-22. Nothing of it is in the game.
+
+It worked as planned, but it was not wanted: it is better that the drones are clever without it being called out. What
+is below is kept as a record of what was tried. The built version is commit `78919ab`.
 
 Facts hold on pushminer `7db32ff`.
 

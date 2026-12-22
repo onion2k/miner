@@ -8,7 +8,6 @@
 import { describe, expect, it } from 'vitest';
 import { LIGHT_STRIDE } from 'artshape-render/game/lights';
 import { lookAt, multiply, perspective } from 'artshape-render/gpu/camera';
-import { EFFECT_STRIDE, MATERIAL_STRIDE } from 'artshape-render/game/renderer';
 import type { Mesh } from 'artshape-render/mesh/types';
 import { BOT_SCALE, BOT_SPEC } from '../src/tools';
 import {
@@ -23,13 +22,12 @@ import {
   bladePieces,
   bucketPieces,
 } from '../src/dozer';
-import { SceneLights, type LightState, type Lit } from '../src/lighting';
-import { ANCHORS, ENVELOPE, SIGNAL_BLUE, TRIANGLE_BUDGET, bladeMesh, machineMeshes, scoopMesh } from '../src/machine';
+import { SceneLights } from '../src/lighting';
+import { ANCHORS, ENVELOPE, TRIANGLE_BUDGET, bladeMesh, machineMeshes, scoopMesh } from '../src/machine';
 import { GEODE_KIND, makeWorld } from '../src/physics';
 import { GEODE_COLOUR } from '../src/palette';
 import { PATTERN_STRIDE } from 'artshape-render/game/renderer';
-import { DynamicScene, type DynamicFrame } from '../src/scene-dynamic';
-import { project } from '../src/matrix';
+import { DynamicScene } from '../src/scene-dynamic';
 import { PAINTS } from '../src/economy';
 import { runCapacity } from '../src/stock';
 import { holeLamps } from '../src/lamps';
@@ -462,161 +460,5 @@ describe('the scoop as drawn', () => {
     expect(up[2] * BLADE_AT + up[14], 'the lip raised by the blade’s rise').toBeCloseTo(BLADE_RISE, 5);
     expect(moved.get(5)![14], 'the hull stays on the floor').toBe(0);
     expect(up[2], 'tipped back about its lip').not.toBeCloseTo(0, 3);
-  });
-});
-
-describe('a drone’s signal as drawn', () => {
-  /** The groups the drones' hulls are drawn in. */
-  const BOT_HULL = 11;
-  const WHITE = [0.88, 0.9, 0.92, 0.45];
-  const T = 0.7,
-    DRONE: Lit = { x: 3, y: 2, yaw: 0.4, scale: BOT_SCALE };
-
-  /** The lights and glows of a frame with these drones in it, the camera over them. */
-  function lit(bots: Lit[], { t = T, glows = 256 }: { t?: number; glows?: number } = {}) {
-    const v = new Float32Array(16),
-      p = new Float32Array(16),
-      viewProjection = new Float32Array(16);
-    lookAt(v, [3, -28, 35], [3, 2, 0], [0, 0, 1]);
-    perspective(p, (42 * Math.PI) / 180, 1.6, 2, 700);
-    multiply(viewProjection, p, v);
-    const cave = caveOf('hollow');
-    const state: LightState = {
-      t,
-      view: { viewProjection, fov: 42, aspect: 1.6, target: [3, 2, 0] },
-      dozer: { x: -30, y: -30, yaw: 0 },
-      bots,
-      lamps: cave.lamps,
-      lampOn: () => false,
-      lampColour: () => [1, 1, 1],
-      fuses: [],
-      blasts: [],
-      features: [],
-      featureOn: () => true,
-      fountains: [],
-      vein: null,
-      sealing: null,
-      magnet: null,
-      holes: [],
-      holeLamps: [],
-      holePulse: [],
-    };
-    const scene = new SceneLights(256, glows).build(state);
-    const d = scene.lights.data;
-    const c = Math.cos(DRONE.yaw),
-      s = Math.sin(DRONE.yaw),
-      [ax, ay, az] = ANCHORS.beacon;
-    const at = [
-      DRONE.x + (c * ax - s * ay) * BOT_SCALE,
-      DRONE.y + (s * ax + c * ay) * BOT_SCALE,
-      az * BOT_SCALE,
-    ] as const;
-    const beacons = Array.from({ length: scene.lights.count }, (_, i) => i * LIGHT_STRIDE)
-      .filter((o) => Math.hypot(d[o] - at[0], d[o + 1] - at[1], d[o + 2] - at[2]) < 0.05)
-      .map((o) => ({
-        radius: d[o + 3],
-        colour: [d[o + 4], d[o + 5], d[o + 6]],
-        intensity: d[o + 7],
-      }));
-    return {
-      beacon: beacons[0],
-      count: scene.count,
-      quads: Array.from({ length: scene.count }, (_, i) =>
-        Array.from(scene.quads.subarray(i * EFFECT_STRIDE, (i + 1) * EFFECT_STRIDE)),
-      ),
-      at: project(viewProjection, at[0], at[1], at[2])!,
-    };
-  }
-  const floats = (a: readonly number[]) => Array.from(Float32Array.from(a));
-  const near = (got: readonly number[], want: readonly number[]) =>
-    want.forEach((w, i) => expect(got[i], `at ${i}`).toBeCloseTo(w, 4));
-  const beat = 0.5 + 0.5 * Math.sin(T * 6 + DRONE.x);
-
-  it('is today’s orange beacon and no glow while there is none', () => {
-    const none = lit([]);
-    for (const bot of [DRONE, { ...DRONE, signal: 0 }]) {
-      const f = lit([bot]);
-      expect(f.beacon.radius).toBe(9);
-      expect(f.beacon.colour).toEqual(floats([1.0, 0.45, 0.1]));
-      expect(f.beacon.intensity).toBe(Math.fround(1 + 2 * beat));
-      expect(f.quads).toEqual(none.quads);
-    }
-  });
-
-  it('turns the beacon blue and far-reaching, and lays a breathing glow at it, when it is full', () => {
-    expect(SIGNAL_BLUE).toEqual([0.1, 0.45, 1.0]);
-    const without = lit([DRONE]);
-    for (const t of [0, T, Math.PI / 4, Math.PI / 12]) {
-      const level = 0.75 + 0.25 * Math.sin(6 * t);
-      const f = lit([{ ...DRONE, signal: 1 }], { t });
-      expect(f.beacon.radius).toBe(16);
-      expect(f.beacon.colour).toEqual(floats(SIGNAL_BLUE));
-      expect(f.beacon.intensity).toBeCloseTo(9 * level, 4);
-      expect(f.count).toBe(without.count + 1);
-      const q = f.at;
-      near(f.quads.at(-1)!, [q[0], q[1], (4.5 / q[2]) * (0.7 + 0.3 * level), 1.1 * level, ...SIGNAL_BLUE, 1.9]);
-    }
-  });
-
-  it('is part way between the two while it rises or fades', () => {
-    const f = lit([{ ...DRONE, signal: 0.5 }]);
-    const level = 0.75 + 0.25 * Math.sin(6 * T);
-    expect(f.beacon.radius).toBeCloseTo(12.5, 4);
-    near(f.beacon.colour, [0.55, 0.45, 0.55]);
-    expect(f.beacon.intensity).toBeCloseTo((1 + 2 * beat) * 0.5 + 9 * level * 0.5, 4);
-    expect(f.quads.at(-1)![3]).toBeCloseTo(1.1 * 0.5 * level, 4);
-  });
-
-  it('gives its glow up when the frame’s glows are full, or the beacon is off the screen', () => {
-    const full = lit([DRONE]).count;
-    expect(lit([{ ...DRONE, signal: 1 }], { glows: full }).count).toBe(full);
-    expect(lit([{ ...DRONE, x: 300, signal: 1 }]).count).toBe(lit([]).count);
-  });
-
-  it('colours the hull of the drone that signals, and leaves the other white', () => {
-    const tints = new Map<number, number[]>();
-    const scene = new DynamicScene(
-      {
-        setDynamic: () => undefined,
-        move: () => undefined,
-        tint: (group: number, m: Float32Array) => tints.set(group, Array.from(m)),
-      },
-      {
-        bodyCapacity: 4,
-        kindCapacity: runCapacity(RUN).kinds,
-        belts: [],
-        bots: 2,
-        botScale: BOT_SCALE,
-        botBladeWidth: BOT_SPEC.bladeWidth,
-        bladeWidth: 6.5,
-        paint: PAINTS[0],
-        trackPages: [],
-      },
-    );
-    const hull = () => Array.from(scene.groups[BOT_HULL].materials!);
-    // before a frame is written they are white
-    expect(hull()).toEqual(floats([...WHITE, ...WHITE]));
-    const drone = (signal: number) => ({
-      dozer: { x: 0, y: 0, yaw: 0, trackLeft: 0, trackRight: 0, scale: BOT_SCALE } as Dozer,
-      signal,
-    });
-    const write = (bots: DynamicFrame['bots']) =>
-      scene.write({
-        world: { count: 0 } as DynamicFrame['world'],
-        brickGrade: new Uint8Array(0),
-        dozer: { x: 0, y: 0, yaw: 0, speed: 0, trackLeft: 0, trackRight: 0, scale: 1 } as Dozer,
-        bots,
-        belts: [],
-        flag: false,
-        tracks: { counts: [], dirty: new Set() },
-        legs: null,
-        barrel: () => 'idle',
-        t: 0,
-      });
-    write([drone(0), drone(1)]);
-    expect(tints.get(BOT_HULL), 'handed to the renderer').toEqual(floats([...WHITE, ...SIGNAL_BLUE, 0.45]));
-    write([drone(0.5), drone(0)]);
-    near(tints.get(BOT_HULL)!.slice(0, MATERIAL_STRIDE), [0.49, 0.675, 0.96, 0.45]);
-    expect(tints.get(BOT_HULL)!.slice(MATERIAL_STRIDE)).toEqual(floats(WHITE));
   });
 });

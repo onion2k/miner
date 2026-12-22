@@ -101,16 +101,3 @@ describe('the hauling player', () => {
     expect(heldUpBy(player, go(1), [bot(5, 0)]), 'getting along').toBe(false);
   });
 });
-
-describe('the signal a drone gives the player, over a run', () => {
-  it('comes a handful of times a minute at most, and never in a flicker', () => {
-    // the North Vault's ice for twenty seconds, seed 2, with three drones about a hauling player: with no hold
-    // this run gives six a drone a minute, and some a twentieth of a second long
-    const r = simulate({ ...SIM_DEFAULTS, cave: 'north-vault', haul: true, seconds: 20 }, 2);
-    expect(r.signals, 'some, or nothing is measured').toBeGreaterThan(0);
-    expect(r.signals).toBeLessThanOrEqual(5);
-    // one still showing when the run ends is not counted a short one, and with none finished there is no shortest
-    expect(r.shortest).toBeGreaterThanOrEqual(0.5);
-    expect(r.shortest, 'one of them finished').toBeLessThan(20);
-  });
-});
