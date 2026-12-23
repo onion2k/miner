@@ -1,15 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EXIT, TILE, chamberCentre, rockish, tileCentre } from '../src/cave';
-import {
-  FOOT_BAND,
-  FOOT_TONE,
-  PLAIN_ROCK,
-  SCREE_REACH,
-  TONES,
-  buildTerrain,
-  floorHeight,
-  rockHeight,
-} from '../src/terrain';
+import { PLAIN_ROCK, SCREE_REACH, buildTerrain, floorHeight, pitsOf, rockHeight } from '../src/terrain';
 import { caveOf } from './helpers';
 
 /** The South Gallery, which has a chamber to break into and a way out to open. */
@@ -67,14 +58,79 @@ describe('the terrain', () => {
     expect(floorHeight(cave.holes, HOLE.x + HOLE.radius + 0.4, HOLE.y)).toBeCloseTo(0, 6);
   });
 
-  it('names a palette, floor or rock, and shade for every group, with whole triangles', () => {
-    expect(terrain.groups.length).toBeGreaterThan(0);
-    for (const g of terrain.groups) {
-      expect(g.palette).toBeGreaterThanOrEqual(0);
-      expect(g.tone).toBeLessThan(TONES);
-      expect(g.mesh.positions.length % 9).toBe(0);
-      expect(g.mesh.normals.length).toBe(g.mesh.positions.length);
-      expect(g.mesh.indices.length * 3).toBe(g.mesh.positions.length);
+  it('is two skins, the floor’s and the rock’s, every triangle whole and facing up', () => {
+    expect(terrain.groups.map((g) => g.rock)).toEqual([false, true]);
+    for (const { mesh, of, rock } of terrain.groups) {
+      const { positions: p, normals: n, indices } = mesh;
+      expect(indices.length % 3).toBe(0);
+      expect(n.length).toBe(p.length);
+      expect(of.length).toBe(p.length / 3);
+      const used = new Uint8Array(of.length);
+      for (let t = 0; t < indices.length; t += 3) {
+        const [a, b, c] = [indices[t] * 3, indices[t + 1] * 3, indices[t + 2] * 3];
+        for (const v of [a, b, c]) used[v / 3] = 1;
+        const up = (p[b] - p[a]) * (p[c + 1] - p[a + 1]) - (p[b + 1] - p[a + 1]) * (p[c] - p[a]);
+        if (up <= 0) expect.fail(`a triangle of ${rock ? 'rock' : 'floor'} at ${p[a]},${p[a + 1]} faces down`);
+      }
+      expect(
+        used.every((u) => u === 1),
+        'and no corner that nothing uses',
+      ).toBe(true);
+      for (let v = 0; v < n.length; v += 3)
+        if (Math.abs(Math.hypot(n[v], n[v + 1], n[v + 2]) - 1) > 1e-3 || n[v + 2] < 0)
+          expect.fail(`the normal at ${p[v]},${p[v + 1]} is not one`);
+    }
+  });
+
+  it('shares its corners, so the light runs over it and stops only at a ledge', () => {
+    for (const { mesh, of, rock } of terrain.groups) {
+      const triangles = mesh.indices.length / 3;
+      // broken up, it had three corners a triangle; a skin has about half a one, and more only where it is cut by ledges
+      expect(of.length / triangles, rock ? 'rock' : 'floor').toBeLessThan(rock ? 1.3 : 0.7);
+      for (let v = 0; v < of.length; v++) {
+        const k = of[v];
+        if (mesh.positions[v * 3 + 2] !== terrain.samples.z[k]) expect.fail('a corner is not at its sample point');
+      }
+    }
+  });
+
+  it('leaves out the ground round each hole and drain, and says where it stops, all the way round', () => {
+    for (const id of ['south-gallery', 'west-gallery', 'deep']) {
+      const c = caveOf(id),
+        built = buildTerrain(
+          c,
+          c.spec.secrets.map(() => false),
+        );
+      const floor = built.groups[0].mesh.positions,
+        at = new Set<string>();
+      for (let v = 0; v < floor.length; v += 3) at.add([floor[v], floor[v + 1], floor[v + 2]].join());
+      const pits = pitsOf(c);
+      expect(built.rims).toHaveLength(pits.length);
+      pits.forEach((pit, k) => {
+        const rim = built.rims[k];
+        let turned = 0;
+        rim.forEach(([x, y, z], i) => {
+          expect(at.has([x, y, z].join()), `${id} hole ${k}: rim point ${i} is a corner of the floor`).toBe(true);
+          expect(Math.hypot(x - pit.x, y - pit.y), `${id} hole ${k}: rim point ${i}`).toBeGreaterThan(pit.radius + 1);
+          const [u, v] = rim[(i + 1) % rim.length];
+          const step = Math.atan2(
+            (x - pit.x) * (v - pit.y) - (y - pit.y) * (u - pit.x),
+            (x - pit.x) * (u - pit.x) + (y - pit.y) * (v - pit.y),
+          );
+          expect(step, `${id} hole ${k}: anticlockwise from ${i}`).toBeGreaterThan(0);
+          turned += step;
+        });
+        expect(turned, `${id} hole ${k}: once round`).toBeCloseTo(Math.PI * 2, 6);
+        // nothing is drawn inside it, and nothing but floor was left out
+        for (const g of built.groups)
+          for (let v = 0; v < g.mesh.positions.length; v += 3)
+            if (Math.hypot(g.mesh.positions[v] - pit.x, g.mesh.positions[v + 1] - pit.y) < pit.radius + 1)
+              expect.fail(`${id}: ground drawn over hole ${k}`);
+        const s = built.samples;
+        for (let q = 0; q < s.depth.length; q++)
+          if (s.depth[q] > 0 && Math.max(Math.abs(s.x[q] - pit.x), Math.abs(s.y[q] - pit.y)) < pit.radius + 2)
+            expect.fail(`${id}: rock left out round hole ${k}`);
+      });
     }
   });
 
@@ -168,24 +224,6 @@ describe('the terrain', () => {
     for (const s of grit)
       if (edge(s) > 0.05)
         expect(s.size[2], `scree at ${s.x.toFixed(1)},${s.y.toFixed(1)} too tall`).toBeLessThanOrEqual(0.6);
-  });
-
-  it('shades the floor within reach of the rock in the foot tone, and the open floor never', () => {
-    const centroids = (g: (typeof terrain.groups)[number]) => {
-      const out: [number, number][] = [];
-      const p = g.mesh.positions;
-      for (let v = 0; v < p.length; v += 9)
-        out.push([(p[v] + p[v + 3] + p[v + 6]) / 3, (p[v + 1] + p[v + 4] + p[v + 7]) / 3]);
-      return out;
-    };
-    const foot = terrain.groups.filter((g) => !g.rock && g.tone === FOOT_TONE);
-    const open = terrain.groups.filter((g) => !g.rock && g.tone !== FOOT_TONE);
-    expect(foot.length).toBeGreaterThan(0);
-    for (const g of foot) for (const [x, y] of centroids(g)) expect(toRock(x, y, hidden)).toBeLessThan(FOOT_BAND + 1.5);
-    for (const g of open)
-      for (const [x, y] of centroids(g)) expect(toRock(x, y, hidden)).toBeGreaterThan(FOOT_BAND * 0.4);
-    // rock never takes the foot tone
-    for (const g of terrain.groups) if (g.rock) expect(g.tone).toBeLessThan(FOOT_TONE);
   });
 
   it('builds in well under a frame of thought', () => {

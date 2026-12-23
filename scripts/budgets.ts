@@ -8,9 +8,9 @@
  *
  * Per cave of the run:
  *
- * - the terrain's vertex count, held exactly: it is what the page uploads and draws, and it is the same
- *   every build, so any change in it is a change somebody made, and the baseline is written again with the
- *   commit that made it;
+ * - the terrain's vertex count, held exactly: it is what the page uploads and draws, three to a triangle, since
+ *   each has its corners to itself by then (`separate`, in `scene-static.ts`), and it is the same every build, so
+ *   any change in it is a change somebody made, and the baseline is written again with the commit that made it;
  * - the terrain's build time (the surface and what is stood on it), and the cave's own build time (carving,
  *   lamps and barrels: `placeBarrels` scans every tile against every lamp and heap);
  *
@@ -91,7 +91,7 @@ function measureCave(id: string): Figures {
     return built;
   });
   let vertices = 0;
-  for (const g of terrain.out.groups) vertices += g.mesh.positions.length / 3;
+  for (const g of terrain.out.groups) vertices += g.mesh.indices.length;
   return {
     vertices,
     terrain: { ms: terrain.ms, ref: referenceMs() },

@@ -2,7 +2,7 @@
  * What lights the cave each frame, and the glows laid over it.
  *
  * The cave is pitch black: what is seen is what a lamp or a machine's lights
- * fall on. The dozer's headlights, the first of which casts a shadow, and a
+ * fall on. The dozer's headlights, which cast shadows, and a
  * small light over its cab; the lamps still standing in rooms in play that
  * are near enough the screen to show; the lamps over the hole; each drone's
  * lights and turning beacon; a cracking floor's glow; the red line that
@@ -18,11 +18,35 @@ import { ANCHORS } from './machine';
 import { EFFECT_STRIDE } from 'artshape-render/game/renderer';
 import { LightPool } from 'artshape-render/game/lights';
 import type { HoleSpec, Lamp } from './cave';
-import { HOLE_LAMP_HEIGHT, LAMP_BRIGHT, LAMP_LIGHTS, LAMP_REACH, lampsInView, type View } from './lamps';
+import { HOLE_LAMP_HEIGHT, LAMP_LIGHTS, lampPower, lampsInView, type View } from './lamps';
 import { project } from './matrix';
 import type { CastingLamp } from './sight';
 import { beat, type FeatureLight } from './biomes';
 import type { Rgb } from './palette';
+
+/**
+ * The headlights' beam, which begins past the blade's face and over its lip: shone from the lenses it falls on the back
+ * of the machine's own blade, and throws the blade's shadow over all it is for. It is one beam for the two of them. Two
+ * a hood's width apart cost a second shadow map, a sixth of the frame from high up, and each washed out the other's shadow.
+ */
+const BEAM = {
+  at: [4.8, 0, 3.5] as [number, number, number],
+  dip: -0.27,
+  radius: 64,
+  intensity: 24,
+  inner: 14,
+  outer: 38,
+};
+/** What a lens lights of itself: the nose it is in, and the back of the blade a little. */
+const LENS = { radius: 4, intensity: 1.2 };
+/** The light the lamps over a hole throw down between them, from a little above them. No shadow: nothing stands under it to cast one. */
+/** What wells up out of a hole as something goes down it: a light down in the shaft, on the shaft's own walls. */
+const WELL_LIGHT = { z: -6, reach: 3.4, intensity: 12, colour: [0.62, 1.0, 0.4] as Rgb };
+const HOLE_LIGHT = { z: HOLE_LAMP_HEIGHT + 3, radius: 46, intensity: 9, cone: [22, 40] as [number, number] };
+/** A headlight's glass, the player's or a drone's. */
+const HEADLIGHT: Rgb = [1.0, 0.92, 0.7];
+/** The lamps' warmth past their own colour: a flame's and not a bulb's. */
+const LAMP_TINT: Rgb = [1.0, 0.82, 0.58];
 
 /** Room kept in the pool past the lamps and the features, for the machines' own lights and the rest. */
 const RESERVED = 24;
@@ -57,6 +81,8 @@ export interface LightState {
   lampOn: (k: number) => boolean;
   /** The colour of a lamp's light. */
   lampColour: (k: number) => Rgb;
+  /** How far each carries, and how bright it is (`lampPower`): the usual, left out. */
+  lampPower?: { reach: number; bright: number };
   /** The lights that are part of the biomes, and whether each is lit: its room open. */
   features: readonly FeatureLight[];
   featureOn: (k: number) => boolean;
@@ -75,6 +101,8 @@ export interface LightState {
   holeLamps: readonly (readonly [number, number][])[];
   /** How bright each hole glows, 0 to 3. */
   holePulse: readonly number[];
+  /** How much of a point the eye sees past the rock, 0 to 1 (`hidden.ts`), for the glows, which know of none: all of it, left out. */
+  seen?: (x: number, y: number, z: number) => number;
 }
 
 /** A point in a machine's frame, in the world: turned to its heading, at its scale, from where it stands. */
@@ -98,7 +126,6 @@ export class SceneLights {
   readonly lampsLit: number[] = [];
   /** The biomes' lights lit near the eye this frame, nearest first. */
   readonly featuresLit: number[] = [];
-
   constructor(
     lightCapacity: number,
     private readonly effectCapacity: number,
@@ -130,25 +157,13 @@ export class SceneLights {
     this.casting.length = 0;
     const c = Math.cos(dozer.yaw),
       sn = Math.sin(dozer.yaw);
-    // the headlamps, where the machine's lenses are; the first casts a shadow
-    ANCHORS.headlamps.forEach((lamp, k) => {
-      const position = onMachine(dozer, lamp),
-        direction: [number, number, number] = [c, sn, -0.2],
-        radius = 64,
-        outer = 36;
-      const i = lights.add({
-        position,
-        radius,
-        colour: [1.0, 0.92, 0.7],
-        intensity: 16,
-        direction,
-        cone: [20, outer],
-      });
-      if (k === 0) {
-        shadowed.push(i);
-        this.casting.push({ position, direction, outer, radius });
-      }
-    });
+    // the headlamps: a little light where each lens is, and the beam of the two of them, which casts the shadow
+    for (const lamp of ANCHORS.headlamps) lights.add({ position: onMachine(dozer, lamp), colour: HEADLIGHT, ...LENS });
+    const position = onMachine(dozer, BEAM.at),
+      direction: [number, number, number] = [c, sn, BEAM.dip],
+      { radius, intensity, inner, outer } = BEAM;
+    shadowed.push(lights.add({ position, radius, colour: HEADLIGHT, intensity, direction, cone: [inner, outer] }));
+    this.casting.push({ position, direction, outer, radius });
     // a small light over the cab, so the machine can be seen in the dark: it lights the dozer, not the floor
     lights.add({
       position: onMachine(dozer, ANCHORS.cabLight),
@@ -171,15 +186,18 @@ export class SceneLights {
     }
     // the lamps whose light reaches the screen, the nearest the eye first, as many as fit
     const room = Math.max(0, lights.capacity - RESERVED - lights.count);
-    for (const k of lampsInView(s.lamps, s.lampOn, s.view, this.lampsLit).slice(0, Math.min(LAMP_LIGHTS, room))) {
+    const { reach, bright } = s.lampPower ?? lampPower({});
+    for (const k of lampsInView(s.lamps, s.lampOn, { ...s.view, reach }, this.lampsLit).slice(
+      0,
+      Math.min(LAMP_LIGHTS, room),
+    )) {
       const l = s.lamps[k];
       const flicker = 0.92 + 0.08 * Math.sin(t * 13 + k * 7) * Math.sin(t * 3.1 + k);
-      // bright, and far-reaching enough that between them nowhere on the floor is dark
       lights.add({
         position: [l.x, l.y, l.height],
-        radius: LAMP_REACH,
-        colour: s.lampColour(k),
-        intensity: LAMP_BRIGHT * flicker,
+        radius: reach,
+        colour: s.lampColour(k).map((c, q) => c * LAMP_TINT[q]) as Rgb,
+        intensity: bright * flicker,
       });
     }
     // The lamps hanging over each hole, green-white: they light the hole, its rim and what goes down
@@ -188,8 +206,19 @@ export class SceneLights {
     for (let k = 0; k < s.holes.length; k++) {
       const hole = project(s.view.viewProjection, s.holes[k].x, s.holes[k].y, 0);
       if (!hole || Math.abs(hole[0]) >= 1.5 || Math.abs(hole[1]) >= 1.5) continue;
+      const { x, y } = s.holes[k],
+        { z, ...light } = HOLE_LIGHT;
+      lights.add({ position: [x, y, z], direction: [0, 0, -1], colour: [0.72, 1.0, 0.66], ...light });
+      const pulse = s.holePulse[k];
+      if (pulse > 0.02)
+        lights.add({
+          position: [x, y, WELL_LIGHT.z],
+          radius: s.holes[k].radius * WELL_LIGHT.reach,
+          colour: WELL_LIGHT.colour,
+          intensity: WELL_LIGHT.intensity * pulse,
+        });
       for (const [x, y] of s.holeLamps[k])
-        lights.add({ position: [x, y, HOLE_LAMP_HEIGHT - 0.6], radius: 36, colour: [0.7, 1.0, 0.6], intensity: 14 });
+        lights.add({ position: [x, y, HOLE_LAMP_HEIGHT - 0.6], radius: 36, colour: [0.7, 1.0, 0.6], intensity: 1.4 });
     }
     if (s.vein)
       lights.add({
@@ -201,8 +230,9 @@ export class SceneLights {
     for (const b of s.bots) {
       const bc = Math.cos(b.yaw),
         bs = Math.sin(b.yaw);
+      lights.add({ position: onMachine(b, ANCHORS.droneLamp), colour: HEADLIGHT, ...LENS });
       lights.add({
-        position: onMachine(b, ANCHORS.droneLamp),
+        position: onMachine(b, BEAM.at),
         radius: 44,
         colour: [1.0, 0.92, 0.7],
         intensity: 10,
@@ -239,7 +269,7 @@ export class SceneLights {
         position: [b.x, b.y, b.z + 3],
         radius: 40,
         colour: [1.0, 0.6, 0.25],
-        intensity: 90 * b.left * b.left,
+        intensity: 60 * b.left * b.left,
       });
     for (const f of s.fuses)
       lights.add({
@@ -261,6 +291,7 @@ export class SceneLights {
   private placeGlows(s: LightState) {
     const { quads, effectCapacity } = this;
     const { t } = s;
+    const seen = s.seen ?? (() => 1);
     const vp = s.view.viewProjection;
     let n = 0;
     const put = (values: number[]) => {
@@ -274,7 +305,7 @@ export class SceneLights {
       if (!p) continue;
       // a hole is dark like the rest, and flares only as something goes down it
       const size = ((h.radius * 2.2) / p[2]) * (1 + pulse * 0.5);
-      put([p[0], p[1], size * 0.9, pulse * 0.9, 0.5, 1.0, 0.35, 1.8]);
+      put([p[0], p[1], size * 0.9, pulse * 0.05, 0.5, 1.0, 0.35, 1.8]);
     }
     for (const f of s.fountains) {
       if (f.glow <= 0) continue;
@@ -301,7 +332,8 @@ export class SceneLights {
       const l = s.lamps[k];
       const q = project(vp, l.x, l.y, l.height);
       if (!q || Math.abs(q[0]) > 1.2 || Math.abs(q[1]) > 1.2) continue;
-      put([q[0], q[1], 5 / q[2], 0.85 + 0.1 * Math.sin(t * 13 + k * 7), 1.0, 0.75, 0.4, 2.0]);
+      const clear = seen(l.x, l.y, l.height);
+      if (clear) put([q[0], q[1], 3.2 / q[2], (0.4 + 0.1 * Math.sin(t * 13 + k * 7)) * clear, 1.0, 0.75, 0.4, 2.0]);
     }
     // each biome light that glows, a glow round it: a crystal's, a mushroom's, a pool's, a beacon's
     for (const k of this.featuresLit) {
@@ -309,26 +341,32 @@ export class SceneLights {
       if (!f.glow || n >= effectCapacity - 1) continue;
       const q = project(vp, f.x, f.y, f.z);
       if (!q || Math.abs(q[0]) > 1.2 || Math.abs(q[1]) > 1.2) continue;
+      const clear = seen(f.x, f.y, f.z);
+      if (!clear) continue;
       const b = beat(f, t);
-      put([q[0], q[1], (f.glow / q[2]) * (0.7 + 0.3 * b), 0.6 * b, f.colour[0], f.colour[1], f.colour[2], 1.8]);
+      put([q[0], q[1], (f.glow / q[2]) * (0.7 + 0.3 * b), 0.6 * b * clear, f.colour[0], f.colour[1], f.colour[2], 1.8]);
     }
     for (const round of s.holeLamps) {
       for (const [x, y] of round) {
         if (n >= effectCapacity - 1) break;
         const q = project(vp, x, y, HOLE_LAMP_HEIGHT - 0.6);
         if (!q || Math.abs(q[0]) > 1.2 || Math.abs(q[1]) > 1.2) continue;
-        put([q[0], q[1], 5 / q[2], 0.9, 0.7, 1.0, 0.6, 2.0]);
+        const clear = seen(x, y, HOLE_LAMP_HEIGHT - 0.6);
+        if (clear) put([q[0], q[1], 3.5 / q[2], 0.4 * clear, 0.7, 1.0, 0.6, 2.0]);
       }
     }
     for (const f of s.fuses) {
       if (!f.flash || n >= effectCapacity) continue;
       const q = project(vp, f.x, f.y, f.z + 1.2);
-      if (q) put([q[0], q[1], 4 / q[2], 0.9, 1.0, 0.3, 0.1, 2.0]);
+      const clear = seen(f.x, f.y, f.z + 1.2);
+      if (q && clear) put([q[0], q[1], 4 / q[2], 0.9 * clear, 1.0, 0.3, 0.1, 2.0]);
     }
     for (const b of s.blasts) {
       if (n >= effectCapacity) break;
       const q = project(vp, b.x, b.y, b.z + 1);
-      if (q) put([q[0], q[1], (36 / q[2]) * (1.5 - b.left * 0.5), b.left * 2.5, 1.0, 0.65, 0.3, 1.2]);
+      // the flash of it, and gone while the fire is still there to be seen
+      const flash = Math.max(0, b.left * 2 - 1);
+      if (q && flash) put([q[0], q[1], (26 / q[2]) * (1.5 - flash * 0.5), flash * flash * 1.6, 1.0, 0.62, 0.28, 1.6]);
     }
     const m = s.magnet;
     if (m && n < effectCapacity) {

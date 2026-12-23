@@ -4,10 +4,12 @@
  * player's machine as it starts.
  */
 import { TILE, buildCave, gridOf, type Cave, type CaveSpec } from '../src/cave';
+import { groundLook } from '../src/biomes';
 import { RUN } from '../src/caves';
 import type { DozerSpec } from '../src/dozer';
 import { Economy, memoryStore, type Save } from '../src/economy';
 import { Game, type GameEvents } from '../src/game';
+import { pressed } from '../src/ground';
 import { held, type Row } from '../src/ledger';
 
 export { RUN };
@@ -32,6 +34,9 @@ export function caveOf(id: string): Cave {
 
 /** The ids of the run, in order. */
 export const IDS = RUN.map((c) => c.id);
+
+/** How the tracks mark the first cave's floor, for a scene that has to be told. */
+export const MARKS = pressed(groundLook(RUN[0]));
 
 /** More than any toll: a save that says so has paid its cave's toll, which loading clamps to the cave's own. */
 export const PAID = 1e9;

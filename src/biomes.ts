@@ -15,18 +15,15 @@
  * the cuttings, which is what keeps them dark but for the machine's own lights.
  */
 import type { Emit } from 'artshape-render/game/particles';
-import type { Mesh } from 'artshape-render/mesh/types';
-import { TILE, gridOf, hash, nearCutting, type Cave, type CaveSpec } from './cave';
-import { ball, box, cone, cylinder, frond, gem, lump, moved, scaled, tuft } from './meshes';
+import { gridOf, hash, nearCutting, type Cave, type CaveSpec } from './cave';
 import { noise } from './noise';
 import { runwayBeat, runwayLights } from './runway';
 import { FLOOR_TONES, ROCK_TONES, type Rgb } from './palette';
-import { FUNGAL, FUNGAL_MESHES, fungal, fungalAir, fungalParticle, type FungalPropKind } from './fungal';
-import { GEODE, GEODE_MESHES, geode, geodeAir, geodeParticle, type GeodePropKind } from './geode';
-import { FOOT_TONE, PLAIN_ROCK, type RockShape, type Samples, type TerrainStyle } from './terrain';
-
-/** A shade: colour and roughness. */
-export type Tone = [number, number, number, number];
+import type { GroundLook, Tone } from './ground';
+import type { SkinName } from './materials';
+import { FUNGAL, fungal, fungalAir, fungalParticle, type FungalPropKind } from './fungal';
+import { GEODE, geode, geodeAir, geodeParticle, type GeodePropKind } from './geode';
+import { PLAIN_ROCK, type RockShape, type Samples, type TerrainStyle } from './terrain';
 
 export type BiomeName = 'jungle' | 'ice' | 'lava' | 'future' | 'fungal' | 'geode';
 
@@ -35,6 +32,8 @@ export interface Biome {
   /** The floor's shades and the rock's (steep and dark, steep, the tops), as the cave's own are. */
   floor: Tone[];
   rock: Tone[];
+  /** What each is made of. */
+  skin: { floor: SkinName; rock: SkinName };
   /** The colour of a stone lying on the rock, and of grit on the floor. */
   stone: { rock: Rgb; floor: Rgb };
   /** The colour a lamp's light is, and how bright against the cave's own: a dark room wants its lamps dimmer, or they light it like any other. */
@@ -42,9 +41,6 @@ export interface Biome {
   lampBright: number;
   shape: RockShape;
 }
-
-/** The future's floor: the dark seam round each panel is its third floor tone. */
-const SEAM_TONE = 2;
 
 /** The colour of the cave's own lamps. */
 export const LAMP_COLOUR: Rgb = [1.0, 0.8, 0.55];
@@ -63,6 +59,7 @@ const JUNGLE: Biome = {
     [0.075, 0.11, 0.05, 0.85],
     [0.12, 0.27, 0.07, 0.9],
   ],
+  skin: { floor: 'trodden', rock: 'rock' },
   stone: { rock: [0.07, 0.12, 0.05], floor: [0.1, 0.09, 0.05] },
   lamp: [1.0, 0.95, 0.6],
   lampBright: 0.9,
@@ -83,6 +80,7 @@ const ICE: Biome = {
     [0.13, 0.21, 0.33, 0.3],
     [0.4, 0.45, 0.52, 0.6],
   ],
+  skin: { floor: 'ice', rock: 'ice' },
   stone: { rock: [0.3, 0.37, 0.46], floor: [0.26, 0.31, 0.38] },
   lamp: [0.7, 0.85, 1.0],
   lampBright: 0.75,
@@ -103,6 +101,7 @@ const LAVA: Biome = {
     [0.05, 0.04, 0.04, 0.6],
     [0.11, 0.05, 0.035, 0.8],
   ],
+  skin: { floor: 'crust', rock: 'rock' },
   stone: { rock: [0.04, 0.035, 0.035], floor: [0.05, 0.04, 0.035] },
   lamp: [1.0, 0.55, 0.3],
   lampBright: 0.45,
@@ -114,8 +113,8 @@ const FUTURE: Biome = {
   floor: [
     [0.05, 0.06, 0.075, 0.65],
     [0.08, 0.09, 0.11, 0.6],
-    [0.02, 0.025, 0.035, 0.7],
-    // the foot: a gutter along the panels' edge, darker than their seams
+    [0.062, 0.074, 0.095, 0.5],
+    // the foot: a gutter along the panels' edge, as dark as their seams
     [0.015, 0.018, 0.026, 0.7],
   ],
   rock: [
@@ -123,6 +122,7 @@ const FUTURE: Biome = {
     [0.05, 0.06, 0.08, 0.45],
     [0.09, 0.1, 0.13, 0.4],
   ],
+  skin: { floor: 'panels', rock: 'hull' },
   stone: { rock: [0.06, 0.07, 0.09], floor: [0.05, 0.055, 0.07] },
   lamp: [0.65, 0.85, 1.0],
   lampBright: 0.5,
@@ -164,29 +164,15 @@ export function lampColour(spec: CaveSpec, x: number, y: number): Rgb {
   return tint(spec, LAMP_COLOUR, x, y, (b) => b.lamp.map((c) => c * b.lampBright) as Rgb);
 }
 
-/** The shade of a group of rock or floor, by the palette it was drawn from: 0 the cave's own, 1 the cave's biome. */
-export function groundTone(spec: CaveSpec, palette: number, rock: boolean, tone: number): Tone {
-  const biome = palette ? biomeOf(spec) : null;
-  if (!biome) return (rock ? ROCK_TONES : FLOOR_TONES)[tone] as Tone;
-  return (rock ? biome.rock : biome.floor)[tone];
+/** What a cave's ground is painted from: its biome's shades and what they are of, or the cave's own. */
+export function groundLook(spec: CaveSpec): GroundLook {
+  return biomeOf(spec) ?? { floor: FLOOR_TONES, rock: ROCK_TONES, skin: { floor: 'trodden', rock: 'rock' } };
 }
 
-/** How the terrain takes the biome: which palette each patch is drawn from, its shades, and the rock's shape. */
+/** How the terrain takes the biome: the rock's shape, and what it sheds. */
 export function biomeStyle(spec: CaveSpec): TerrainStyle {
-  const biome = biomeOf(spec),
-    { originX, originY } = gridOf(spec);
+  const biome = biomeOf(spec);
   return {
-    palette: () => (biome ? 1 : 0),
-    tone(_palette, x, y, rock, tone) {
-      if (biome?.name !== 'future' || rock || tone === FOOT_TONE) return tone;
-      // the future's floor is panels, a tile each, alternating, with a dark seam round each
-      const fx = (x - originX) / TILE,
-        fy = (y - originY) / TILE;
-      const ex = fx - Math.floor(fx),
-        ey = fy - Math.floor(fy);
-      if (Math.min(ex, 1 - ex, ey, 1 - ey) < 0.07) return SEAM_TONE;
-      return (Math.floor(fx) + Math.floor(fy)) & 1;
-    },
     // the future's rock is cut and does not shed; the rest sheds as the cave's own does
     scree: () => (biome?.name === 'future' ? 0 : 1),
     shape: () => biome?.shape ?? PLAIN_ROCK,
@@ -216,29 +202,6 @@ export type PropKind =
   | FungalPropKind
   | GeodePropKind;
 
-/** The shape of each kind of prop, at unit size, standing on z = 0 unless said. */
-export const PROP_MESHES: Record<PropKind, () => Mesh> = {
-  crystal: () => moved(gem(1, 2, 6), 0, 0, 1),
-  snow: () => lump(4),
-  icicle: () => cone(1, 1, 6),
-  fern: () => frond(7),
-  tuft: () => tuft(9),
-  vine: () => box(1, 1, 1),
-  trunk: () => cylinder(1, 1, 6),
-  canopy: () => lump(5),
-  stem: () => cylinder(1, 1, 6),
-  cap: () => scaled(ball(1, 4, 10), 1, 1, 0.45),
-  column: () => cylinder(1, 1, 6),
-  shard: () => moved(gem(1, 2, 4), 0, 0, 1),
-  pool: () => cylinder(1, 1, 14),
-  seep: () => box(1, 1, 1, true),
-  crate: () => box(1, 1, 1),
-  pylon: () => box(1, 1, 1),
-  neon: () => box(1, 1, 1, true),
-  ...FUNGAL_MESHES,
-  ...GEODE_MESHES,
-};
-
 export interface Prop {
   kind: PropKind;
   x: number;
@@ -248,9 +211,9 @@ export interface Prop {
   /** A lean, about the prop's own sideways axis. */
   tilt: number;
   size: [number, number, number];
+  /** Past 1, it is lit from inside (`dressing.ts`). */
   colour: Rgb;
   roughness: number;
-  /** The room it is drawn with, dark until it is open. */
 }
 
 /** A light that is part of a biome: how it beats, and the glow laid over it. */
@@ -714,9 +677,14 @@ export function airParticle(spec: CaveSpec, x: number, y: number, random: () => 
         spread: 0.5,
         count: 1,
         life: 7,
-        size: 0.09,
-        colour: [0.9, 0.95, 1],
-        alpha: 0.9,
+        size: 0.24,
+        shape: 'puff',
+        // lit by the lamps it falls past, or it would be a field of stars in the dark; and only ever added to what is
+        // behind it, since a flake over a lit floor and short of the light itself would be a dark speck
+        lit: true,
+        // a flake turns as it falls, and flashes: more than white, for how small it is
+        colour: [9, 9.7, 10.4],
+        alpha: 0,
         gravity: 0,
         floor: 0,
       };
@@ -744,6 +712,7 @@ export function airParticle(spec: CaveSpec, x: number, y: number, random: () => 
         life: 2.5,
         size: 0.07,
         growth: -0.02,
+        shape: 'streak',
         colour: [3, 1, 0.2],
         alpha: 0,
         gravity: 0,
@@ -845,7 +814,7 @@ export function beat(l: FeatureLight, t: number): number {
 }
 
 /** The colour of a runway light's amber, and how far it reaches and how bright it is. */
-const RUNWAY_LIGHT = { colour: [1.0, 0.7, 0.25] as Rgb, radius: 8, intensity: 9, glow: 6 };
+const RUNWAY_LIGHT = { colour: [1.0, 0.7, 0.25] as Rgb, radius: 15, intensity: 9, glow: 6 };
 
 /** The runway's lights as the lighting takes them, alongside the biome's: the cave's own, whatever its biome. */
 export function runwayFeatures(cave: Cave, open: boolean): FeatureLight[] {

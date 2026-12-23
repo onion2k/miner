@@ -9,12 +9,12 @@
  * the nearest open tile, to a ragged top. The foot of every cliff is on a
  * tile's edge, so the picture and what the dozer runs into agree. The points
  * are nudged off the grid and each square split along a diagonal chosen at
- * random, so no line of the grid shows, and every triangle is flat-shaded.
+ * random, so no line of the grid shows.
  *
- * There are no colours per vertex, only per placement, so the surface is cut
- * into groups each drawn in one colour: by room, since a room not open is
- * drawn dark; by floor or rock; and by a shade, the rock's by how steep the
- * face is, which is what reads as rock in a light from the side.
+ * The surface is two skins, the floor's and the rock's, whose corners are shared
+ * so that the light runs over them and stops only where the rock turns hard, at
+ * a ledge. What colour it is is not said here: `ground.ts` paints it, from where
+ * each corner is and how far that is from the rock.
  *
  * All of it hangs on the tiles and which chambers have been broken into, so
  * it is built again only when one is.
@@ -22,26 +22,21 @@
 import { TILE, hash, rockish, type Cave, type HoleSpec } from './cave';
 import type { Mesh } from 'artshape-render/mesh/types';
 import { fbm, noise } from './noise';
+import { partOf, smoothed } from './shapes';
 
 /** Height samples to a tile side. */
 const SUB = 4;
 const STEP = TILE / SUB;
 /** How far into the rock, in world units, the surface is drawn in detail; past that it is a plain plateau. */
-const REACH = TILE * 3;
+export const REACH = TILE * 3;
 /** How far a jutting corner of rock is rounded back. */
 const ROUND = 1.8;
-/** The half-width of the square each hole's collar covers. */
+/** The half-width of the square round each hole where the floor is level. */
 const COLLAR = TILE * 1.5;
-/**
- * Shades of each: floor by its lie, and rock by steepness (steep and dark,
- * steep, and the tops). The floor has one more, the foot: the band along
- * the bottom of every cliff, drawn a shade darker and rockier, where the
- * rock's colour crosses into the floor's rather than stopping at a line.
- */
-export const TONES = 4;
-export const FOOT_TONE = 3;
-/** How far out from the rock the floor is the foot, in world units, give or take the raggedness of the edge. */
-export const FOOT_BAND = 2.4;
+/** How far past a hole's edge, each way from its middle, the floor is left to the hole's own mouth (`mouth.ts`). */
+const MOUTH = 2.5;
+/** Two faces of the rock that turn from each other by more than this cosine meet at a hard edge. */
+const LEDGE = 0.5;
 /** How far out from the rock the scree lies: chunks against the wall, thinning to grit by here. */
 export const SCREE_REACH = 3;
 /** Over how far into the rock its foot rises from the floor as a slope, before the wall proper. */
@@ -108,26 +103,24 @@ export function rockHeight(x: number, y: number, d: number, shape: RockShape = P
 }
 
 /**
- * What the cave looks like where, handed in by whoever knows: which palette
- * a patch of rock or floor is drawn from, what shade within it, and how the
- * rock is shaped. Left out, it is the cave's own everywhere.
+ * How the rock is shaped where, handed in by whoever knows. Left out, it is the
+ * cave's own everywhere.
  */
 export interface TerrainStyle {
-  /** The palette the ground at (x, y) is drawn from; 0 is the cave's own. */
-  palette(x: number, y: number): number;
-  /** Its shade within that palette, told the shade the cave would give it. */
-  tone(palette: number, x: number, y: number, rock: boolean, tone: number): number;
   shape(x: number, y: number): RockShape;
   /** How much the rock sheds onto the floor at (x, y), 0 to 1: the cave's own rock sheds fully. */
   scree(x: number, y: number): number;
 }
 
+/** One of the two skins, and which sample point each of its corners is at. */
 export interface SurfaceGroup {
   rock: boolean;
-  tone: number;
-  palette: number;
   mesh: Mesh;
+  of: Uint32Array;
 }
+
+/** Where the floor stops round a hole: its own corners there, anticlockwise from above, and how far each is from the rock. */
+export type Rim = [x: number, y: number, z: number, edge: number][];
 
 export interface Stone {
   x: number;
@@ -168,11 +161,16 @@ export interface Samples {
   y: Float32Array;
   z: Float32Array;
   depth: Float32Array;
+  /** How far a point of the floor is from the rock, up to two tiles; Infinity in the rock. */
+  edge: Float32Array;
   near: Uint8Array;
 }
 
 export interface Terrain {
+  /** The floor and then the rock. */
   groups: SurfaceGroup[];
+  /** One for each hole and drain, in the order `pitsOf` has them. */
+  rims: Rim[];
   stones: Stone[];
   spires: Spire[];
   samples: Samples;
@@ -256,44 +254,10 @@ function depths(cave: Cave, revealed: boolean[], unlocked: boolean): [Float32Arr
   return [worn, nearest];
 }
 
-/** One group's triangles, as flat-shaded vertices, grown as they come. */
-class Builder {
-  pos = new Float32Array(9 * 1024);
-  nrm = new Float32Array(9 * 1024);
-  n = 0;
-  vertex(x: number, y: number, z: number, nx: number, ny: number, nz: number) {
-    if (this.n * 3 === this.pos.length) {
-      const pos = new Float32Array(this.pos.length * 2),
-        nrm = new Float32Array(this.pos.length * 2);
-      pos.set(this.pos);
-      nrm.set(this.nrm);
-      this.pos = pos;
-      this.nrm = nrm;
-    }
-    const o = this.n++ * 3;
-    this.pos[o] = x;
-    this.pos[o + 1] = y;
-    this.pos[o + 2] = z;
-    this.nrm[o] = nx;
-    this.nrm[o + 1] = ny;
-    this.nrm[o + 2] = nz;
-  }
-  build(): Mesh {
-    const indices = new Uint32Array(this.n);
-    for (let i = 0; i < this.n; i++) indices[i] = i;
-    return {
-      positions: this.pos.slice(0, this.n * 3),
-      normals: this.nrm.slice(0, this.n * 3),
-      uvs: new Float32Array(this.n * 2),
-      indices,
-    };
-  }
-}
-
 export function buildTerrain(cave: Cave, revealed: boolean[], style?: TerrainStyle, open = false): Terrain {
   const { cols, rows, originX, originY } = cave.grid;
   const shapeAt = (x: number, y: number) => (style ? style.shape(x, y) : PLAIN_ROCK);
-  // a drain is cut as a hole is: the floor level round it, and the collar laid over it
+  // a drain is cut as a hole is: the floor level round it, and left out for its mouth
   const pits = pitsOf(cave);
   const GX = cols * SUB + 1,
     GY = rows * SUB + 1;
@@ -338,62 +302,41 @@ export function buildTerrain(cave: Cave, revealed: boolean[], style?: TerrainSty
     }
   }
 
-  // how far each floor sample is from the rock, for the foot and the scree; nothing for the rest
+  // how far each floor sample is from the rock, for its colour and the scree; nothing for the rest
   const edge = new Float32Array(GX * GY).fill(Infinity);
   for (let k = 0; k < GX * GY; k++) if (depth[k] === 0) edge[k] = depthToRock(cave, revealed, open, px[k], py[k]);
 
-  const builders = new Map<number, Builder>();
-  const PALETTES = 8;
-  const key = (rock: boolean, tone: number, palette = 0) => (palette * 2 + (rock ? 1 : 0)) * TONES + tone;
+  // the squares left out round each hole, whole ones of the grid, for the hole's mouth to be laid in from their edge
+  const cuts = pits.map((p) => {
+    const half = p.radius + MOUTH;
+    const line = (at: number, origin: number) => Math.round((at - origin) / STEP);
+    return {
+      i0: line(p.x - half, originX),
+      i1: line(p.x + half, originX),
+      j0: line(p.y - half, originY),
+      j1: line(p.y + half, originY),
+    };
+  });
+  const rims = cuts.map(({ i0, i1, j0, j1 }): Rim => {
+    const rim: Rim = [];
+    const at = (i: number, j: number) => rim.push([px[j * GX + i], py[j * GX + i], pz[j * GX + i], edge[j * GX + i]]);
+    for (let i = i0; i < i1; i++) at(i, j0);
+    for (let j = j0; j < j1; j++) at(i1, j);
+    for (let i = i1; i > i0; i--) at(i, j1);
+    for (let j = j1; j > j0; j--) at(i0, j);
+    return rim;
+  });
+
+  // the triangles, by their sample points, each the way round that faces up; and which of them are rock
+  const tris = new Uint32Array((GX - 1) * (GY - 1) * 6),
+    rocky = new Uint8Array((GX - 1) * (GY - 1) * 2);
+  let n = 0;
   const emit = (a: number, b: number, c: number) => {
-    const ux = px[b] - px[a],
-      uy = py[b] - py[a],
-      uz = pz[b] - pz[a];
-    const vx = px[c] - px[a],
-      vy = py[c] - py[a],
-      vz = pz[c] - pz[a];
-    let nx = uy * vz - uz * vy,
-      ny = uz * vx - ux * vz,
-      nz = ux * vy - uy * vx;
-    const l = Math.hypot(nx, ny, nz) || 1;
-    nx /= l;
-    ny /= l;
-    nz /= l;
-    // facing up, whichever way round the corners came
-    if (nz < 0) {
-      nx = -nx;
-      ny = -ny;
-      nz = -nz;
-    }
-    const cx = (px[a] + px[b] + px[c]) / 3,
-      cy = (py[a] + py[b] + py[c]) / 3,
-      cz = (pz[a] + pz[b] + pz[c]) / 3;
-    const rock = cz > 0.3;
-    // each hole's collar is the floor there
-    if (!rock && rimOf(pits, cx, cy) < COLLAR) return;
-    const salt = hash(Math.round(cx * 7), Math.round(cy * 7), 23);
-    // the foot: floor within the band of the rock, its edge ragged by a little noise, and the
-    // triangles that climb from the floor into the fillet with it
-    const nearest3 = Math.min(edge[a], edge[b], edge[c]);
-    const climbing = depth[a] > 0 || depth[b] > 0 || depth[c] > 0;
-    const foot = !rock && (climbing || nearest3 < FOOT_BAND + (noise(cx * 0.5, cy * 0.5, 31) - 0.5) * 1.6);
-    const plain = rock
-      ? nz > 0.72
-        ? 2
-        : salt < 0.45
-          ? 0
-          : 1
-      : foot
-        ? FOOT_TONE
-        : Math.min(FOOT_TONE - 1, Math.floor(noise(cx * 0.09, cy * 0.09, 29) * 2.6 + salt * 0.4));
-    const palette = style ? Math.min(PALETTES - 1, style.palette(cx, cy)) : 0;
-    const tone = style && palette ? style.tone(palette, cx, cy, rock, plain) : plain;
-    const k = key(rock, tone, palette);
-    let bld = builders.get(k);
-    if (!bld) builders.set(k, (bld = new Builder()));
-    bld.vertex(px[a], py[a], pz[a], nx, ny, nz);
-    bld.vertex(px[b], py[b], pz[b], nx, ny, nz);
-    bld.vertex(px[c], py[c], pz[c], nx, ny, nz);
+    const up = (px[b] - px[a]) * (py[c] - py[a]) - (py[b] - py[a]) * (px[c] - px[a]) >= 0;
+    rocky[n / 3] = pz[a] + pz[b] + pz[c] > 0.9 ? 1 : 0;
+    tris[n++] = a;
+    tris[n++] = up ? b : c;
+    tris[n++] = up ? c : b;
   };
   for (let ty = 0; ty < rows; ty++) {
     for (let tx = 0; tx < cols; tx++) {
@@ -416,6 +359,7 @@ export function buildTerrain(cave: Cave, revealed: boolean[], style?: TerrainSty
       }
       for (let j = ty * SUB; j < (ty + 1) * SUB; j++) {
         for (let i = tx * SUB; i < (tx + 1) * SUB; i++) {
+          if (cuts.some((cut) => i >= cut.i0 && i < cut.i1 && j >= cut.j0 && j < cut.j1)) continue;
           const a = j * GX + i,
             b = a + 1,
             c = a + GX + 1,
@@ -431,13 +375,16 @@ export function buildTerrain(cave: Cave, revealed: boolean[], style?: TerrainSty
       }
     }
   }
-  const groups: SurfaceGroup[] = [];
-  for (const [k, bld] of builders) {
-    const tone = k % TONES,
-      rest = (k - tone) / TONES;
-    groups.push({ palette: rest >> 1, rock: (rest & 1) === 1, tone, mesh: bld.build() });
+  const points = new Float32Array(GX * GY * 3);
+  for (let k = 0; k < GX * GY; k++) {
+    points[k * 3] = px[k];
+    points[k * 3 + 1] = py[k];
+    points[k * 3 + 2] = pz[k];
   }
-  groups.sort((p, q) => key(p.rock, p.tone, p.palette) - key(q.rock, q.tone, q.palette));
+  // lit as one, before it is parted, so that the floor runs up into the rock with no line between them
+  const whole = smoothed(points, tris.slice(0, n), LEDGE),
+    faces = rocky.subarray(0, n / 3);
+  const groups = [false, true].map((rock) => ({ rock, ...partOf(whole, faces, rock ? 1 : 0) }));
 
   // the stones: boulders fallen at the foot of the rock, a few on its tops, grit about the floor
   const stones: Stone[] = [];
@@ -522,9 +469,10 @@ export function buildTerrain(cave: Cave, revealed: boolean[], style?: TerrainSty
   for (let k = 0; k < near.length; k++) if (nearest[k] >= 0) near[k] = 1;
   return {
     groups,
+    rims,
     stones,
     spires,
-    samples: { gx: GX, gy: GY, step: STEP, x: px, y: py, z: pz, depth, near },
+    samples: { gx: GX, gy: GY, step: STEP, x: px, y: py, z: pz, depth, edge, near },
   };
 }
 

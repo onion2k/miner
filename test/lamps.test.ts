@@ -2,8 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { lookAt, multiply, perspective } from 'artshape-render/gpu/camera';
 import { LAMP_HEIGHT } from '../src/cave';
 import { BLADE_AT, BUCKET_BACK, BUCKET_DEEP, bucketPieces } from '../src/dozer';
-import { LAMP_KNOCK, LAMP_REACH, fallYaw, lampOn, lampPose, lampsHit, lampsInView, type View } from '../src/lamps';
+import { biomeStyle, decorate } from '../src/biomes';
+import { RUN } from '../src/caves';
+import {
+  FALLOFF_HALF,
+  LAMP_BRIGHT,
+  LAMP_KNOCK,
+  LAMP_REACH,
+  fallYaw,
+  lampOn,
+  lampPose,
+  lampPower,
+  lampsHit,
+  lampsInView,
+  type View,
+} from '../src/lamps';
 import { project } from '../src/matrix';
+import { buildTerrain } from '../src/terrain';
 import { caveOf } from './helpers';
 
 const { lamps } = caveOf('south-gallery');
@@ -93,6 +108,41 @@ describe('the lamps', () => {
       const d = (k: number) => Math.hypot(lamps[k].x - 10, lamps[k].y + 20);
       for (let i = 1; i < lit.length; i++) expect(d(lit[i])).toBeGreaterThanOrEqual(d(lit[i - 1]));
     }
+  });
+
+  it('are as strong as they have to be for how far apart they stand, and no cave is left in the dark', () => {
+    expect(lampPower(caveOf('hollow').spec)).toEqual({ reach: LAMP_REACH, bright: LAMP_BRIGHT });
+    // the share of a cave's floor that hardly any light falls on, from its lamps and all of its own that glows
+    const dark = RUN.map((spec) => {
+      const cave = caveOf(spec.id),
+        { reach, bright } = lampPower(spec);
+      const { samples } = buildTerrain(
+        cave,
+        spec.secrets.map(() => false),
+        biomeStyle(spec),
+      );
+      const lights = [
+        ...cave.lamps.map((l) => ({ x: l.x, y: l.y, z: l.height, radius: reach, intensity: bright })),
+        ...decorate(spec, samples).lights,
+      ];
+      let floor = 0,
+        unlit = 0;
+      for (let k = 0; k < samples.x.length; k += 7) {
+        if (samples.depth[k] !== 0 || !samples.near[k]) continue;
+        let light = 0;
+        for (const l of lights) {
+          const d2 = (l.x - samples.x[k]) ** 2 + (l.y - samples.y[k]) ** 2 + l.z ** 2,
+            left = 1 - d2 / l.radius ** 2;
+          // as the renderer has it fall off, on ground that lies level
+          if (left > 0) light += ((l.intensity * left * left) / (1 + d2 / FALLOFF_HALF ** 2)) * (l.z / Math.sqrt(d2));
+        }
+        floor++;
+        if (light < 0.15) unlit++;
+      }
+      return { id: spec.id, share: unlit / floor };
+    });
+    // the ways in and out are counted, and lit by their own runways and not by these
+    for (const { id, share } of dark) expect(share, id).toBeLessThan(0.2);
   });
 
   it('fall the same way every time, and lie on the floor', () => {

@@ -117,6 +117,24 @@ What to copy the shape of, when building something new:
   placed by hand, in the spec. How each flow looks is `FLOW_LOOK` in
   `src/currents.ts`, drawn by artshape-render's flow kinds from the game's
   clock (`renderer.time = game.t`), at `RIDE` of the current's speed.
+- **How a thing is drawn:** its shape, what it is made of and where it stands are three files. A shape is a mesh about
+  its own middle (`treasure.ts`, `drum.ts`, `masonry.ts`, `plants.ts`), what it is made of is a `GroupSurface` from
+  `src/materials.ts` with its fine grain from `src/surfaces.ts`, and `scene-static.ts`, `scene-dynamic.ts` or
+  `dressing.ts` puts it down. Everything drawn has `lit`, or it shines in the dark: it is seen only as far as a lamp
+  reaches, but for gold and cut stones, which keep a little. Each triangle has its corners to itself (`separate`), or
+  what is out of sight changes what is in it. A picture of its own in `smoke/look.spec.ts`; `treasure` is the closest.
+- **A part for a machine:** `src/machine-parts.ts` is the shelf, a slot at a time, and `BUILDS` in `machine.ts` says which
+  parts each machine is. A part keeps inside `ENVELOPE`, touches what it stands on and gives its sockets (where a lens or
+  the stack is). `test/machine-parts.test.ts` puts every part in every build that takes it, so a new one is held at once.
+  The blade and the bucket are `machine-tools.ts`, drawn from the pieces the physics pushes with.
+- **What the air is full of:** a burst is a description from `src/effects.ts`, and what a machine leaves behind it is
+  `src/wake.ts`; `main.ts` throws both. They move only in a frame that is drawn, so a picture of one steps a frame at a
+  time, with `look` before each. They are cleared when the cave changes.
+- **What a slower machine gives up:** `src/quality.ts`, a step at a time, `?quality=0`…`6` to choose one, `?coins=0`…`3` for
+  the coins alone. A new effect that costs a frame goes on a step, and `smoke/quality.spec.ts` holds that going down and
+  up again gives the same picture. The most a frame may be is measured at `coins: 0`.
+- **Lamps:** where they stand is `cave.ts`'s, how strong they are `lampPower`'s (`src/lamps.ts`): stronger where they stand
+  further apart, held by the share of each cave's floor left dark (`test/lamps.test.ts`).
 - **Belts and barrels in a pile:** a belt is 11 wide, from the middle of a pile to a hole, and a barrel stands behind
   each pile. `Barrels.update` is handed a `WayOut` (from a point, the way along the floor, or null), which `Game` takes
   from `nav.toHole`: with one, coins and gems are thrown along it, with none every way. The autopilot lights them too.
@@ -221,7 +239,7 @@ For anything new in the cave, check what it does:
 - **scale:** many at once, chains, at capacity (`KIND_CAPACITY`)
 - **drawn:** a new loose kind is culled by its mesh's reach (`src/sight.ts`, `test/scene-dynamic.test.ts`,
   `smoke/sight.spec.ts`) and written in the order the bodies are in, never sorted: two that tie in depth would swap; something new that
-  stands still and is big goes over in spans (`src/spans.ts`)
+  stands still and is big goes over in spans (`src/spans.ts`); seen in the Deep, where it is darkest, and in the `plainest` picture
 - **phone:** touch controls, narrow screen
 - **the end:** after the cave is done, with the vein running
 
@@ -230,6 +248,8 @@ For anything new in the cave, check what it does:
 - **Use headless Playwright** (the `smoke/` setup, `start()` in
   `smoke/pushminer.ts`) for anything that has to be seen or measured. The
   in-app Browser pane pauses its frames when hidden, and its screenshots go stale.
+- **A spec imports nothing that reaches artshape-render.** Playwright will not run TypeScript out of `node_modules`, so
+  one that does is not loaded, and takes the whole run with it. What a spec wants of the picture it asks `window.pushminer` for.
 - **Control time.** Pause the game with `pushminer.pause()`, set the scene with
   the API, `seed(n)`, then `step(frames)`, rather than waiting on timeouts.
 - **Keep the player's save safe.** Never write over it in a browser the player

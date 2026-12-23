@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { nearCutting, gridOf } from '../src/cave';
 import { airParticle, biomeStyle, decorate, featureParticle, beat } from '../src/biomes';
-import { GEODE_MESHES } from '../src/geode';
+import { GEODE_KINDS } from '../src/geode';
 import { buildTerrain } from '../src/terrain';
 import { caveOf } from './helpers';
 
@@ -24,9 +24,9 @@ describe('the geode', () => {
   it('stands crystals of its own, and no other biome’s props', () => {
     expect(decor.props.length).toBeGreaterThan(300);
     const kinds = new Set(decor.props.map((p) => p.kind));
-    for (const k of kinds) expect(Object.keys(GEODE_MESHES), k).toContain(k);
+    for (const k of kinds) expect(GEODE_KINDS, k).toContain(k);
     // clusters, spires and grit all stand somewhere
-    expect(kinds.size).toBe(Object.keys(GEODE_MESHES).length);
+    expect(kinds.size).toBe(GEODE_KINDS.length);
   });
 
   it('lights a few of its crystals from inside, in magenta and violet, and shimmers or holds them', () => {

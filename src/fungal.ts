@@ -5,9 +5,7 @@
  * worked on without touching the others'.
  */
 import type { Emit } from 'artshape-render/game/particles';
-import type { Mesh } from 'artshape-render/mesh/types';
 import type { Biome, FeatureLight, Place, Prop } from './biomes';
-import { ball, cone, cylinder, lump, moved, scaled } from './meshes';
 import type { Rgb } from './palette';
 import type { Samples } from './terrain';
 
@@ -25,6 +23,7 @@ export const FUNGAL: Biome = {
     [0.11, 0.05, 0.17, 0.85],
     [0.24, 0.1, 0.3, 0.9],
   ],
+  skin: { floor: 'trodden', rock: 'rock' },
   stone: { rock: [0.12, 0.08, 0.14], floor: [0.1, 0.07, 0.09] },
   lamp: [0.75, 1.0, 0.85],
   lampBright: 0.45,
@@ -32,17 +31,8 @@ export const FUNGAL: Biome = {
 };
 
 /** What grows in it. */
-export type FungalPropKind = 'shroomStem' | 'shroomCap' | 'shelf' | 'spores' | 'gills';
-
-export const FUNGAL_MESHES: Record<FungalPropKind, () => Mesh> = {
-  shroomStem: () => cylinder(1, 1, 7),
-  // a dome, its rim a little below the stem's top so it hangs over it
-  shroomCap: () => scaled(ball(1, 4, 10), 1, 1, 0.5),
-  // a bracket, flat on top and round at its lip, standing out from the rock
-  shelf: () => scaled(lump(11, 3, 8), 1, 1, 0.3),
-  spores: () => scaled(lump(3, 3, 7), 1, 1, 0.55),
-  gills: () => moved(cone(1, 1, 5), 0, 0, 0),
-};
+export const FUNGAL_KINDS = ['shroomStem', 'shroomCap', 'shelf', 'spores', 'gills'] as const;
+export type FungalPropKind = (typeof FUNGAL_KINDS)[number];
 
 /** The three colours a cap glows, so no cave of them reads as one lamp. */
 const GLOW: Rgb[] = [
@@ -76,13 +66,13 @@ export function fungal(p: Place, r: number, props: Prop[], lights: FeatureLight[
       colour,
       roughness: rough,
     });
-  const stem = (mx: number, my: number, mz: number, radius: number, height: number, lean: number) =>
+  const stem = (mx: number, my: number, mz: number, radius: number, height: number, lean: number, yaw = 0) =>
     props.push({
       kind: 'shroomStem',
       x: mx,
       y: my,
       z: mz,
-      yaw: 0,
+      yaw,
       tilt: lean,
       size: [radius, radius, height],
       colour: [0.75, 0.62, 0.7],
@@ -102,14 +92,16 @@ export function fungal(p: Place, r: number, props: Prop[], lights: FeatureLight[
       biome: 'fungal',
     });
   if (d >= 0.8 && d < 2.2 && r < 0.05 * w) {
-    // a giant, leaning a little away from the wall
+    // a giant, leaning a little one way or the other along the wall, its cap on the top of it
     const height = 4 + h(1) * 4,
       radius = 1.8 + h(3) * 1.4,
       lean = (h(4) - 0.5) * 0.2;
     const glow = h(5) < 0.6 ? GLOW[Math.floor(h(6) * 3) % 3] : null;
-    stem(x, y, z - 0.3, radius * 0.22, height, lean);
-    cap(x, y, z - 0.3 + height, radius, glow ? glowing(glow) : dull(h(7)), h(8) * 6.3, glow ? 0.4 : 0.6);
-    if (glow) light(x, y, z + height + 0.2, glow, 1);
+    const over = Math.sin(lean) * height,
+      [tx, ty, tz] = [x + Math.cos(p.along) * over, y + Math.sin(p.along) * over, z - 0.3 + Math.cos(lean) * height];
+    stem(x, y, z - 0.3, radius * 0.22, height, lean, p.along + Math.PI / 2);
+    cap(tx, ty, tz, radius, glow ? glowing(glow) : dull(h(7)), h(8) * 6.3, glow ? 0.4 : 0.6);
+    if (glow) light(tx, ty, tz + 0.5, glow, 1);
   } else if (d >= 0.8 && d < 2.0 && r < 0.085 * w) {
     // a cluster of small ones, one of which may glow
     const n = 3 + Math.floor(h(1) * 3);

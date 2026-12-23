@@ -119,6 +119,46 @@ export function placePart(
 }
 
 /**
+ * A part of a body that turns head over heels as it goes round: the body stands at (bx, by) on the floor turned to `yaw`,
+ * and the part is at a local offset, turned `turn` radians about the line across the body (its Y), forward being down for
+ * a positive one, and all of it scaled. For a shoe on its way round a track.
+ */
+export function placeRound(
+  out: Float32Array,
+  i: number,
+  bx: number,
+  by: number,
+  yaw: number,
+  lx: number,
+  ly: number,
+  lz: number,
+  turn: number,
+  scale: number,
+) {
+  const c = Math.cos(yaw),
+    s = Math.sin(yaw),
+    ct = Math.cos(turn) * scale,
+    st = Math.sin(turn) * scale;
+  const o = i * 16;
+  out[o] = c * ct;
+  out[o + 1] = s * ct;
+  out[o + 2] = -st;
+  out[o + 3] = 0;
+  out[o + 4] = -s * scale;
+  out[o + 5] = c * scale;
+  out[o + 6] = 0;
+  out[o + 7] = 0;
+  out[o + 8] = c * st;
+  out[o + 9] = s * st;
+  out[o + 10] = ct;
+  out[o + 11] = 0;
+  out[o + 12] = bx + (c * lx - s * ly) * scale;
+  out[o + 13] = by + (s * lx + c * ly) * scale;
+  out[o + 14] = lz * scale;
+  out[o + 15] = 1;
+}
+
+/**
  * A part of a body that rises and tips about a line across it: the body stands at (bx, by, bz) turned to
  * `yaw`, and the part, modelled where it stands in the body's own frame, is raised by `rise` and turned `tilt`
  * radians about the line across the body (its Y) through `pivotX` along it, forward being down for a positive

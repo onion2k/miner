@@ -1,7 +1,7 @@
 /**
  * The half of the scene that moves: the coins, gems, bars and bricks where
- * the physics has them, the dozer and the drones, their tread bars running
- * round their tracks, the stripes on the running belts, the pennant, and the
+ * the physics has them, the dozer and the drones, the shoes of their tracks
+ * running round their wheels, the ribs on the running belts, the pennant, and the
  * marks the tracks have left.
  *
  * The groups are fixed once, and each frame only where everything is written
@@ -11,30 +11,52 @@
  * Of the loose things, only what the frame can show is written, if it is told
  * what that is (`sight.ts`).
  */
-import { mergeMeshes, type Mesh } from 'artshape-render/mesh/types';
-import { PATTERN_STRIDE, type GameGroup } from 'artshape-render/game/renderer';
+import type { Mesh } from 'artshape-render/mesh/types';
+import type { GameGroup } from 'artshape-render/game/renderer';
 import type { BeltSpec } from './cave';
 import { BLADE_AT, BLADE_RISE, TRACK_GAUGE, type Dozer } from './dozer';
-import { ANCHORS, bladeMesh, machineMeshes, scoopMesh, type MachineBody, type MachineMeshes } from './machine';
-import { bucketTilt } from './scoop';
-import { COIN_LADDER, bar, box, coin, cylinder, gem, lump, moved, scaled, square } from './meshes';
-import { hide, place, placeAlong, placePart, placeQuat, placeTipped } from './matrix';
-import type { LegPose } from './spider';
 import {
-  BARREL_COLOUR,
-  BAR_COLOUR,
-  COIN_COLOUR,
-  GEM_ALBEDO,
-  GEODE_COLOUR,
-  GEODE_VEIN,
-  TRACK_MARK,
-  WALL_COLOUR,
-  type Rgb,
-} from './palette';
+  ANCHORS,
+  BUILDS,
+  assemble,
+  bladeMesh,
+  machineMeshes,
+  scoopMesh,
+  type MachineBody,
+  type MachineMeshes,
+} from './machine';
+import { finished, shop, separate } from './shapes';
+import { SHOES, SHOE_PITCH, shoeAt, shoeMesh } from './track-shoes';
+import { bucketTilt } from './scoop';
+import { box, square } from './meshes';
+import { COIN_LADDER, COIN_RADIUS, COIN_THICKNESS, bar, coin, cutGem, rungAt, rungLimits } from './treasure';
+import { place, placeAlong, placePart, placeQuat, placeRound, placeTipped } from './matrix';
+import type { LegPose } from './spider';
+import type { Pressed } from './ground';
+import { GEM_ALBEDO, GEODE_CRYSTAL, WALL_COLOUR, type Rgb } from './palette';
 import { BAR, BARREL_KIND, BRICK_KIND, GEODE_KIND, KINDS, KIND_RADIUS, type World } from './physics';
 import { MATERIAL_STRIDE } from 'artshape-render/game/renderer';
-import { BRICK_SIZE } from './walls';
 import { inSight, type Sight } from './sight';
+import { drum } from './drum';
+import { CLEAT, cleat, cleatsOf } from './conveyor';
+import { rubble } from './masonry';
+import { nodule } from './nodule';
+import {
+  AMETHYST,
+  BARE,
+  BRICKWORK,
+  DRUM_PAINT,
+  DULL,
+  EMBER,
+  GLAZED,
+  GOLD,
+  RIBBED,
+  RIND,
+  STONE,
+  made,
+  paintwork,
+  vivid,
+} from './materials';
 
 /** What the moving scene does to the renderer. */
 export interface DynamicTarget {
@@ -58,6 +80,8 @@ export interface DynamicOptions {
   paint: { colour: Rgb; roughness: number };
   /** The track marks, a page of placements each. */
   trackPages: readonly Float32Array[];
+  /** How a mark on this cave's floor is drawn. */
+  marks: Pressed;
 }
 
 /** A drone as it is drawn: its machine. */
@@ -82,14 +106,21 @@ export interface DynamicFrame {
   /** How far up the scoop's bucket is and how far through pouring, both 0 to 1; left out, down and level. */
   scoop?: { lift: number; dump: number };
   t: number;
+  /** What the coins are looked at from, so that each is drawn with the detail it is big enough to show; left out, with all of it. */
+  eye?: CoinEye;
   /** What the frame can show, so that loose things outside it are not drawn; left out, everything is. */
   sight?: Sight;
 }
 
-const TREAD_BARS = 9;
-/** How far a tread bar goes round its track. */
-const TREAD_LOOP = 6.4;
-const STRIPE_CAPACITY = 160;
+/** The camera as the coins need it: a unit of the world is `scale` pixels at a distance of one. */
+export interface CoinEye {
+  scale: number;
+  /** Where it is, or how far off every coin is to be taken to be, for timing a frame as though each lay in front of it. */
+  from: readonly [number, number, number] | number;
+}
+
+/** The ribs on every belt a cave can have running at once: two of the longest have a hundred between them. */
+const CLEAT_CAPACITY = 160;
 /** The pennant: a pole and this many slats waving behind it. */
 const FLAG_SLATS = 5;
 
@@ -107,37 +138,55 @@ const COINS = 0,
   BOT_METAL = 13,
   BOT_GLASS = 14,
   BOT_BLADE = 15,
-  STRIPES = 16,
+  CLEATS = 16,
   POLE = 17,
   FLAG = 18,
   BARS = 19,
   RUBBLE = 20,
   BARRELS = 23,
-  HOOPS = 24,
+  SEALS = 24,
   GEODES = 25,
   LEGS_GROUP = 26,
-  TRACKS = 27;
+  /** The crystal in the geodes, whose stone is `GEODES`. */
+  HEARTS = 27,
+  /** The coins at every rung of their detail after the first, which is `COINS`. */
+  COINS_PLAINER = 28,
+  TRACKS = COINS_PLAINER + COIN_LADDER.length - 1;
 /** A leg is two bones, each a placement; eight legs. */
 const LEG_PARTS = 2,
   LEG_COUNT = 8;
-/** The bright steel and the glass, the same on every machine. */
-const METAL_ALBEDO: Rgb = [0.6, 0.62, 0.66],
-  METAL_ROUGHNESS = 0.3,
-  GLASS_ALBEDO: Rgb = [0.2, 0.32, 0.42],
-  GLASS_ROUGHNESS = 0.06,
-  DARK_ALBEDO: Rgb = [0.15, 0.15, 0.17];
-/** A barrel's colour standing, lit, and in a flash; roughness last. */
-const BARREL_IDLE = [...BARREL_COLOUR, 0.5],
-  BARREL_LIT = [0.8, 0.12, 0.06, 0.4],
-  BARREL_FLASH = [3.2, 2.6, 1.0, 0.3];
+/** What every machine is made of besides its paint, and what it pushes with; and the drones' paint, which is nobody's choice. */
+const DARK_STUFF = { albedo: [0.12, 0.12, 0.13] as Rgb, roughness: 0.72, surface: DULL },
+  METALWORK = { albedo: [0.56, 0.55, 0.54] as Rgb, roughness: 0.32, surface: BARE },
+  GLASSWORK = { albedo: [0.035, 0.06, 0.08] as Rgb, roughness: 0.08, surface: GLAZED },
+  TOOLWORK = { albedo: [0.56, 0.55, 0.54] as Rgb, roughness: 0.36, surface: BARE },
+  DRONE_PAINT = { colour: [0.82, 0.83, 0.82] as Rgb, roughness: 0.45 };
+/** A machine's meshes, each with its triangles' corners their own. */
+const parted = (of: MachineMeshes): MachineMeshes => ({
+  paint: separate(of.paint),
+  dark: separate(of.dark),
+  metal: separate(of.metal),
+  glass: separate(of.glass),
+});
 
-/** How far a tread bar is along its track, for the run the track has done; the spacing of the tread bars, too. */
-export const TREAD_PITCH = TREAD_LOOP / TREAD_BARS;
+/**
+ * How a barrel is drawn standing, with its fuse lit, and in a flash: what its paint is multiplied by, and the colour of
+ * its seals, which is what light they give; roughness last.
+ */
+const BARREL_LOOK = {
+  idle: { paint: [0.8, 0.72, 0.72, 0.55], seals: [0.004, 0.004, 0.005, 0.75] },
+  lit: { paint: [1.35, 1.1, 1, 0.5], seals: [0.75, 0.085, 0.012, 0.75] },
+  flash: { paint: [5.6, 8, 6, 0.35], seals: [2.6, 1.5, 0.45, 0.75] },
+};
 
 export class DynamicScene {
   readonly groups: GameGroup[];
-  private readonly coinM: Float32Array;
+  /** The coins' placements, a list for each rung of their detail. */
+  private readonly coinM: Float32Array[];
   private readonly gemM: Float32Array[];
+  /** How many coins the last frame wrote at each rung, and how many rungs plainer than it might each is drawn. */
+  private readonly coinN = new Array<number>(COIN_LADDER.length).fill(0);
+  private plainer = 0;
   private readonly rubbleM: Float32Array[];
   /** The one matrix every part of the player's machine is placed by, and the drones' each. */
   private readonly machineM = new Float32Array(16);
@@ -146,18 +195,19 @@ export class DynamicScene {
   private bladeWidth: number;
   private scoopFitted: boolean;
   private readonly botM: Float32Array;
-  private readonly treadM: Float32Array;
+  private readonly shoeM: Float32Array;
   /** The machine's parts as it stands now, for whoever asks what is painted and what is not. */
   machineParts: MachineMeshes;
   /** The group the Spiderdozer's legs are drawn in. */
   readonly legsGroup = LEGS_GROUP;
   /** The group the geodes are drawn in. */
   readonly geodesGroup = GEODES;
+  readonly heartsGroup = HEARTS;
   private readonly legM = new Float32Array(LEG_COUNT * LEG_PARTS * 16);
   private body: MachineBody = 'dozer';
   /** The cave's belts that can be bought, as drawn: the ones of the cave the page has swapped to. */
   private belts: readonly BeltSpec[];
-  private readonly stripeM = new Float32Array(STRIPE_CAPACITY * 16);
+  private readonly cleatM = new Float32Array(CLEAT_CAPACITY * 16);
   private readonly poleM = new Float32Array(16);
   private readonly flagM = new Float32Array(FLAG_SLATS * 16);
   private readonly counts = new Array<number>(KINDS).fill(0);
@@ -165,6 +215,7 @@ export class DynamicScene {
   private readonly barrelM: Float32Array;
   private readonly geodeM: Float32Array;
   private readonly barrelMat: Float32Array<ArrayBuffer>;
+  private readonly sealMat: Float32Array<ArrayBuffer>;
   /** How many coins, gems, bars, bricks and geodes the last frame wrote, for whoever asks what was drawn. */
   loose = 0;
   /** How far each loose kind's mesh reaches from where its body is, which is what it is in sight by. */
@@ -178,67 +229,41 @@ export class DynamicScene {
     this.belts = options.belts;
     this.bladeWidth = options.bladeWidth;
     this.scoopFitted = options.scoop ?? false;
-    this.coinM = new Float32Array(bodyCapacity * 16);
+    this.coinM = COIN_LADDER.map(() => new Float32Array(bodyCapacity * 16));
     this.gemM = kindCapacity.map((n) => new Float32Array(Math.max(1, n) * 16));
     this.rubbleM = [1, 2, 3].map(() => new Float32Array(kindCapacity[BRICK_KIND] * 16));
     this.barrelM = new Float32Array(Math.max(1, kindCapacity[BARREL_KIND]) * 16);
     this.barrelMat = new Float32Array(Math.max(1, kindCapacity[BARREL_KIND]) * MATERIAL_STRIDE);
+    this.sealMat = new Float32Array(this.barrelMat.length);
     this.geodeM = new Float32Array(Math.max(1, kindCapacity[GEODE_KIND]) * 16);
-    this.treadM = new Float32Array((1 + bots) * TREAD_BARS * 2 * 16);
+    this.shoeM = new Float32Array((1 + bots) * SHOES * 2 * 16);
     this.botM = new Float32Array(bots * 16);
 
-    const machine = machineMeshes();
+    const machine = parted(machineMeshes());
     this.machineParts = machine;
-    const gemMesh = gem(1.05, 2.3);
-    this.groups = [
-      { mesh: coin(0.52, 0.26, 0), matrices: this.coinM, count: 0, albedo: COIN_COLOUR, roughness: 0.26 },
-      { mesh: gemMesh, matrices: this.gemM[1], count: 0, albedo: GEM_ALBEDO[1], roughness: 0.28 },
-      { mesh: gemMesh, matrices: this.gemM[2], count: 0, albedo: GEM_ALBEDO[2], roughness: 0.28 },
-      { mesh: gemMesh, matrices: this.gemM[3], count: 0, albedo: GEM_ALBEDO[3], roughness: 0.28 },
-      { mesh: gemMesh, matrices: this.gemM[4], count: 0, albedo: GEM_ALBEDO[4], roughness: 0.15 },
-      {
-        mesh: machine.paint,
-        matrices: this.machineM,
-        albedo: options.paint.colour,
-        roughness: options.paint.roughness,
-      },
-      { mesh: machine.dark, matrices: this.machineM, albedo: DARK_ALBEDO, roughness: 0.75 },
-      { mesh: machine.metal, matrices: this.machineM, albedo: METAL_ALBEDO, roughness: METAL_ROUGHNESS },
-      { mesh: machine.glass, matrices: this.machineM, albedo: GLASS_ALBEDO, roughness: GLASS_ROUGHNESS },
-      { mesh: this.bladeOrScoop(), matrices: this.bladeM, albedo: [0.4, 0.42, 0.48], roughness: 0.35 },
-      {
-        mesh: box(0.55, 1.9, 0.35),
-        matrices: this.treadM,
-        count: TREAD_BARS * 2,
-        albedo: [0.3, 0.3, 0.32],
-        roughness: 0.8,
-      },
-      // the robo-dozers: the same parts, white where the player's are painted, with their beacon and aerial in orange
-      { mesh: machine.paint, matrices: this.botM, count: 0, albedo: [0.88, 0.9, 0.92], roughness: 0.45 },
-      {
-        mesh: mergeMeshes([machine.dark, machine.drone]),
-        matrices: this.botM,
-        count: 0,
-        albedo: [0.95, 0.45, 0.1],
-        roughness: 0.6,
-      },
-      { mesh: machine.metal, matrices: this.botM, count: 0, albedo: METAL_ALBEDO, roughness: METAL_ROUGHNESS },
-      { mesh: machine.glass, matrices: this.botM, count: 0, albedo: GLASS_ALBEDO, roughness: GLASS_ROUGHNESS },
-      {
-        mesh: bladeMesh(options.botBladeWidth),
-        matrices: this.botM,
-        count: 0,
-        albedo: [0.4, 0.42, 0.48],
-        roughness: 0.35,
-      },
-      { mesh: box(0.5, 1, 0.15), matrices: this.stripeM, count: 0, albedo: [0.9, 0.78, 0.3], roughness: 0.5 },
-      {
-        mesh: cylinder(0.09, ANCHORS.poleHeight, 6),
-        matrices: this.poleM,
-        count: 0,
-        albedo: [0.3, 0.3, 0.32],
-        roughness: 0.5,
-      },
+    const drone = assemble(BUILDS.drone).meshes;
+    const barrel = drum(KIND_RADIUS[BARREL_KIND]),
+      geode = nodule(KIND_RADIUS[GEODE_KIND]);
+    const groups: GameGroup[] = [
+      this.coins(0),
+      { mesh: cutGem(1), matrices: this.gemM[1], count: 0, albedo: vivid(GEM_ALBEDO[1]), ...STONE },
+      { mesh: cutGem(2), matrices: this.gemM[2], count: 0, albedo: vivid(GEM_ALBEDO[2]), ...STONE },
+      { mesh: cutGem(3), matrices: this.gemM[3], count: 0, albedo: vivid(GEM_ALBEDO[3]), ...STONE },
+      { mesh: cutGem(4), matrices: this.gemM[4], count: 0, albedo: vivid(GEM_ALBEDO[4]), ...STONE },
+      { mesh: machine.paint, matrices: this.machineM, ...paintwork(options.paint) },
+      { mesh: machine.dark, matrices: this.machineM, ...DARK_STUFF },
+      { mesh: machine.metal, matrices: this.machineM, ...METALWORK },
+      { mesh: machine.glass, matrices: this.machineM, ...GLASSWORK },
+      { mesh: this.bladeOrScoop(), matrices: this.bladeM, ...TOOLWORK },
+      { mesh: shoeMesh(), matrices: this.shoeM, count: SHOES * 2, ...DARK_STUFF },
+      // the robo-dozers, each a build of the drones' own
+      { mesh: drone.paint, matrices: this.botM, count: 0, ...paintwork(DRONE_PAINT) },
+      { mesh: drone.dark, matrices: this.botM, count: 0, ...DARK_STUFF },
+      { mesh: drone.metal, matrices: this.botM, count: 0, ...METALWORK },
+      { mesh: drone.glass, matrices: this.botM, count: 0, ...GLASSWORK },
+      { mesh: bladeMesh(options.botBladeWidth, true), matrices: this.botM, count: 0, ...TOOLWORK },
+      { mesh: cleat(), matrices: this.cleatM, count: 0, albedo: [0.62, 0.42, 0.06], roughness: 0.6, surface: RIBBED },
+      { mesh: poleMesh(ANCHORS.poleHeight), matrices: this.poleM, count: 0, ...METALWORK },
       {
         mesh: box(0.4, 0.06, 0.9, true),
         matrices: this.flagM,
@@ -251,77 +276,83 @@ export class DynamicScene {
         mesh: bar(2.6, 1.3, 0.9, KIND_RADIUS[BAR]),
         matrices: this.gemM[BAR],
         count: 0,
-        albedo: BAR_COLOUR,
-        roughness: 0.18,
+        ...GOLD,
       },
       // bricks off the walls, lying where the physics holds their balls
-      ...[1, 2, 3].map((grade) => ({
-        mesh: moved(
-          box(BRICK_SIZE[0], BRICK_SIZE[1] * 0.55, BRICK_SIZE[2], true),
-          0,
-          0,
-          BRICK_SIZE[2] / 2 - KIND_RADIUS[BRICK_KIND],
-        ),
+      ...([1, 2, 3] as const).map((grade) => ({
+        mesh: rubble(grade),
         matrices: this.rubbleM[grade - 1],
         count: 0,
         albedo: WALL_COLOUR[grade].slice(0, 3) as Rgb,
         roughness: WALL_COLOUR[grade][3],
+        surface: BRICKWORK[grade],
       })),
-      // the barrels, where the physics holds their balls: the body, which flashes when lit, and its hoops
-      { mesh: barrelBody(KIND_RADIUS[BARREL_KIND]), matrices: this.barrelM, materials: this.barrelMat, count: 0 },
+      // the barrels, where the physics holds their balls: the drum, and its seals, which light up with its fuse
+      { mesh: barrel.body, matrices: this.barrelM, materials: this.barrelMat, count: 0, surface: DRUM_PAINT },
+      { mesh: barrel.seals, matrices: this.barrelM, materials: this.sealMat, count: 0, surface: EMBER },
+      // the geodes, where the physics holds their balls. Every one is the same stone: a geode's place in its group moves
+      // up when one before it cracks, and one cut by its place would change as it did
       {
-        mesh: barrelHoops(KIND_RADIUS[BARREL_KIND]),
-        matrices: this.barrelM,
-        count: 0,
-        albedo: [0.85, 0.65, 0.08] as Rgb,
-        roughness: 0.45,
-      },
-      // the geodes, where the physics holds their balls: a rough stone, the flat of it down
-      {
-        mesh: geodeStone(KIND_RADIUS[GEODE_KIND]),
+        mesh: geode.rind,
         matrices: this.geodeM,
-        patterns: geodeVeins(this.geodeM.length / 16),
         count: 0,
-        albedo: GEODE_COLOUR,
-        roughness: 0.8,
+        albedo: [0.125, 0.11, 0.14],
+        roughness: 0.85,
+        surface: RIND,
       },
-      // the Spiderdozer's legs, a bone a placement, from a unit cylinder stood along each
-      { mesh: cylinder(1, 1, 7), matrices: this.legM, count: 0, albedo: METAL_ALBEDO, roughness: METAL_ROUGHNESS },
+      // the Spiderdozer's legs, a bone a placement, from one a unit long stood along each
+      { mesh: boneMesh(), matrices: this.legM, count: 0, ...DARK_STUFF },
+      { mesh: geode.heart, matrices: this.geodeM, count: 0, albedo: GEODE_CRYSTAL, roughness: 0.1, surface: AMETHYST },
+      // the coins too far off to show all they are, a rung a group
+      ...COIN_LADDER.slice(1).map((_, k) => this.coins(k + 1)),
       // the marks the tracks have left, a page a group, so a new mark writes one page and not all of them
       ...options.trackPages.map((matrices) => ({
         mesh: square(),
         matrices,
         count: 0,
-        albedo: TRACK_MARK,
-        roughness: 0.98,
+        ...options.marks,
       })),
     ];
+    // Each triangle's corners its own, or this GPU now and then blends across one a hair differently from one frame to the
+    // next. Not the coins': there are thousands, and they would be too many corners.
+    const coins = COIN_LADDER.map((_, rung) => coinGroup(rung));
+    this.groups = groups.map((g, k) => made(coins.includes(k) ? g : { ...g, mesh: separate(g.mesh) }));
     // from the meshes themselves, so that a shape made bigger is culled as bigger; the coins' at whichever rung
-    // of detail reaches furthest, since the rung is changed without coming back here
-    this.reach[0] = Math.max(...COIN_LADDER.map((_, level) => reachOf(coin(0.52, 0.26, level))));
-    this.reach.fill(reachOf(gemMesh), 1, 5);
+    // of detail reaches furthest, since a coin is asked after before its rung is chosen
+    this.reach[0] = Math.max(...COIN_LADDER.map((_, rung) => reachOf(this.groups[coinGroup(rung)].mesh)));
+    for (let k = 1; k <= 4; k++) this.reach[k] = reachOf(this.groups[GEMS + k - 1].mesh);
     this.reach[BAR] = reachOf(this.groups[BARS].mesh);
     this.reach[BRICK_KIND] = reachOf(this.groups[RUBBLE].mesh);
     this.reach[GEODE_KIND] = reachOf(this.groups[GEODES].mesh);
     target.setDynamic(this.groups);
   }
 
-  /** The coins drawn at a level of detail, from the ladder in `meshes.ts`. */
-  setCoinDetail(level: number) {
-    this.groups[COINS].mesh = coin(0.52, 0.26, level);
-    this.target.setDynamic(this.groups);
+  /** The group of the coins at one rung of `COIN_LADDER`. */
+  private coins(rung: number): GameGroup {
+    return { mesh: coin(COIN_RADIUS, COIN_THICKNESS, rung), matrices: this.coinM[rung], count: 0, ...GOLD };
   }
 
-  /** The belts of the cave the page has come into, for the stripes on the ones that run. */
+  /** Every coin drawn so many rungs plainer than it is big enough to be. */
+  setCoinDetail(less: number) {
+    this.plainer = less;
+  }
+
+  /** The belts of the cave the page has come into, for the ribs on the ones that run. */
   setBelts(belts: readonly BeltSpec[]) {
     this.belts = belts;
+  }
+
+  /** Another cave's floor, for the tracks to mark: its own colour and grain. */
+  setMarks(marks: Pressed) {
+    for (let p = 0; p < this.options.trackPages.length; p++) Object.assign(this.groups[TRACKS + p], marks);
+    this.target.setDynamic(this.groups);
   }
 
   /** The body the machine stands on: its tracks, or the Spiderdozer's legs. */
   setBody(body: MachineBody) {
     if (body === this.body) return;
     this.body = body;
-    this.machineParts = machineMeshes(body);
+    this.machineParts = parted(machineMeshes(body));
     this.groups[HULL].mesh = this.machineParts.paint;
     this.groups[DARK].mesh = this.machineParts.dark;
     this.groups[METAL].mesh = this.machineParts.metal;
@@ -337,29 +368,40 @@ export class DynamicScene {
   /** A wider blade bought. */
   setBlade(width: number) {
     this.bladeWidth = width;
-    this.groups[BLADE].mesh = this.bladeOrScoop();
+    this.groups[BLADE].mesh = separate(this.bladeOrScoop());
     this.target.setDynamic(this.groups);
   }
 
   /** The scoop bought: its bucket is drawn where the blade was. */
   setScoop(fitted: boolean) {
     this.scoopFitted = fitted;
-    this.groups[BLADE].mesh = this.bladeOrScoop();
+    this.groups[BLADE].mesh = separate(this.bladeOrScoop());
     this.target.setDynamic(this.groups);
   }
 
-  /** A new coat of paint, and a pennant that shows against it. */
+  /**
+   * A new coat of paint, and a pennant that shows against it. It is kept on the groups as well as handed over, or the next
+   * thing to be bought would set them again in the paint the machine came in with. From paint to plating is another
+   * material altogether, and not only another colour, so for that they are set again now.
+   */
   setPaint(paint: { colour: Rgb; roughness: number }) {
-    this.target.tint(HULL, new Float32Array([...paint.colour, paint.roughness]));
-    this.target.tint(FLAG, new Float32Array([...flagColour(paint.colour), 0.6]));
+    const hull = this.groups[HULL],
+      coat = paintwork(paint),
+      another = (hull.surface?.metal ?? 0) !== (coat.surface.metal ?? 0);
+    const flag = { albedo: flagColour(paint.colour), roughness: 0.6 };
+    Object.assign(hull, coat);
+    Object.assign(this.groups[FLAG], flag);
+    if (another) this.target.setDynamic(this.groups);
+    this.target.tint(HULL, new Float32Array([...coat.albedo, coat.roughness]));
+    this.target.tint(FLAG, new Float32Array([...flag.albedo, flag.roughness]));
   }
 
   /** Everything where it is this frame. How many bodies are awake, for the counters. */
   write(f: DynamicFrame): number {
-    const awake = this.bodies(f.world, f.brickGrade, f.sight);
+    const awake = this.bodies(f);
     this.barrels(f.world, f.barrel);
     this.machines(f);
-    this.stripes(f.belts, f.t);
+    this.cleats(f.belts, f.t);
     this.pennant(f.dozer, f.flag, f.t);
     // only the pages of track marks that changed; the count kept on the group too, for when the groups are set again
     for (const p of f.tracks.dirty) {
@@ -369,8 +411,15 @@ export class DynamicScene {
     return awake;
   }
 
-  private bodies(world: World, brickGrade: Uint8Array, sight: Sight | undefined): number {
-    const { counts, rubble, coinM, gemM, rubbleM, geodeM, reach } = this;
+  private bodies({ world, brickGrade, sight, eye }: DynamicFrame): number {
+    const { counts, rubble, coinM, coinN, gemM, rubbleM, geodeM, reach, plainer } = this;
+    const last = COIN_LADDER.length - 1;
+    // how far off a coin is still drawn at each rung; with no eye, or one that takes them all to be as far, one rung does for all
+    const from = eye && typeof eye.from !== 'number' ? eye.from : null;
+    const limits = from ? rungLimits(eye!.scale) : null;
+    const same =
+      eye && !from ? rungAt((2 * COIN_RADIUS * eye.scale) / (eye.from as number), plainer) : Math.min(last, plainer);
+    coinN.fill(0);
     counts.fill(0);
     rubble.fill(0);
     let geodes = 0;
@@ -394,16 +443,29 @@ export class DynamicScene {
         if (geodes * 16 < geodeM.length) placeQuat(geodeM, geodes++, x[i], y[i], z[i], q, i * 4);
         continue;
       }
-      const m = k === 0 ? coinM : gemM[k];
-      if (counts[k] * 16 >= m.length) continue;
-      placeQuat(m, counts[k]++, x[i], y[i], z[i], q, i * 4);
+      if (k === 0) {
+        let rung = same;
+        if (from && limits) {
+          // by where the coin is and the camera is, and nothing else: whether a thing is seen must not change how it looks
+          const d = (x[i] - from[0]) ** 2 + (y[i] - from[1]) ** 2 + (z[i] - from[2]) ** 2;
+          rung = 0;
+          while (rung < last && d > limits[rung]) rung++;
+          rung = Math.min(last, rung + plainer);
+        }
+        if (coinN[rung] * 16 < coinM[rung].length) placeQuat(coinM[rung], coinN[rung]++, x[i], y[i], z[i], q, i * 4);
+        continue;
+      }
+      if (counts[k] * 16 >= gemM[k].length) continue;
+      placeQuat(gemM[k], counts[k]++, x[i], y[i], z[i], q, i * 4);
     }
     this.loose = 0;
-    this.hand(COINS, coinM, counts[0]);
+    for (let r = 0; r <= last; r++) this.hand(coinGroup(r), coinM[r], coinN[r]);
     for (let k = 1; k <= 4; k++) this.hand(GEMS + k - 1, gemM[k], counts[k]);
     this.hand(BARS, gemM[BAR], counts[BAR]);
     for (let g = 0; g < 3; g++) this.hand(RUBBLE + g, rubbleM[g], rubble[g]);
+    // the same places twice: a geode is its stone and what grew in it
     this.hand(GEODES, geodeM, geodes);
+    this.hand(HEARTS, geodeM, geodes);
     return awake;
   }
 
@@ -415,24 +477,27 @@ export class DynamicScene {
 
   /** The barrels where they are, each coloured for how it is. */
   private barrels(world: World, state: DynamicFrame['barrel']) {
-    const { barrelM, barrelMat } = this;
+    const { barrelM, barrelMat, sealMat } = this;
     const { x, y, z, q, kind, alive } = world;
     let n = 0;
     for (let i = 0; i < world.count && n * 16 < barrelM.length; i++) {
       if (!alive[i] || kind[i] !== BARREL_KIND) continue;
       placeQuat(barrelM, n, x[i], y[i], z[i], q, i * 4);
-      const s = state(i);
-      barrelMat.set(s === 'flash' ? BARREL_FLASH : s === 'lit' ? BARREL_LIT : BARREL_IDLE, n * MATERIAL_STRIDE);
+      const { paint, seals } = BARREL_LOOK[state(i)];
+      barrelMat.set(paint, n * MATERIAL_STRIDE);
+      sealMat.set(seals, n * MATERIAL_STRIDE);
       n++;
     }
     this.target.move(BARRELS, barrelM, n);
-    this.target.move(HOOPS, barrelM, n);
-    if (n) this.target.tint(BARRELS, barrelMat);
+    this.target.move(SEALS, barrelM, n);
+    if (!n) return;
+    this.target.tint(BARRELS, barrelMat);
+    this.target.tint(SEALS, sealMat);
   }
 
   private machines(f: DynamicFrame) {
     const { dozer, bots } = f;
-    const { target, treadM } = this;
+    const { target, shoeM } = this;
     place(this.machineM, 0, dozer.x, dozer.y, 0, dozer.yaw);
     for (const g of [HULL, DARK, METAL, GLASS]) target.move(g, this.machineM);
     // the blade is at rest where the machine is; a scoop's bucket rises and tips about its lip
@@ -449,24 +514,20 @@ export class DynamicScene {
       bucketTilt(lift, f.scoop?.dump ?? 0),
     );
     target.move(BLADE, this.bladeM);
-    // each track's bars, run round with how far the track has run; a drone's at its scale, its run
-    // measured in the player's lengths so a bar laps a smaller track as often
-    [dozer, ...bots.map((b) => b.dozer)].forEach((d, j) => {
-      const k = d.scale;
-      // the Spiderdozer has no tracks to run bars round
-      if (j === 0 && this.body === 'spider') {
-        for (let i = 0; i < TREAD_BARS * 2; i++) hide(treadM, i);
-        return;
-      }
-      for (let i = 0; i < TREAD_BARS; i++) {
-        const along = (run: number) =>
-          (((((i * TREAD_PITCH + run / k) % TREAD_LOOP) + TREAD_LOOP) % TREAD_LOOP) - TREAD_LOOP / 2) * k;
-        const o = j * TREAD_BARS * 2 + i * 2;
-        placePart(treadM, o, d.x, d.y, 0, d.yaw, along(d.trackLeft), TRACK_GAUGE * k, 1.9 * k, 0, 0, k, k, k);
-        placePart(treadM, o + 1, d.x, d.y, 0, d.yaw, along(d.trackRight), -TRACK_GAUGE * k, 1.9 * k, 0, 0, k, k, k);
-      }
-    });
-    target.move(TREADS, treadM, (1 + bots.length) * TREAD_BARS * 2);
+    // each track's shoes, gone round with how far the track has run; a drone's at its scale, its run measured in the
+    // player's lengths, so that a shoe on the ground is as still under a small machine as under a big one
+    const tracked = [dozer, ...bots.map((b) => b.dozer)].slice(this.body === 'spider' ? 1 : 0);
+    let n = 0;
+    for (const d of tracked)
+      for (const [side, run] of [
+        [1, d.trackLeft],
+        [-1, d.trackRight],
+      ])
+        for (let k = 0; k < SHOES; k++) {
+          const [x, z, turn] = shoeAt(k * SHOE_PITCH + run / d.scale);
+          placeRound(shoeM, n++, d.x, d.y, d.yaw, x, side * TRACK_GAUGE, z, turn, d.scale);
+        }
+    target.move(TREADS, shoeM, n);
     // the legs: a femur from each hip to its knee, a tibia on to the foot
     const legs = this.body === 'spider' ? f.legs : null;
     const bones = legs ? Math.min(legs.length, LEG_COUNT) * LEG_PARTS : 0;
@@ -481,23 +542,20 @@ export class DynamicScene {
     for (const g of [BOT_HULL, BOT_DARK, BOT_METAL, BOT_GLASS, BOT_BLADE]) target.move(g, this.botM, bots.length);
   }
 
-  /** The bars across each running belt, carried along it. */
-  private stripes(belts: readonly number[], t: number) {
+  /** The ribs across each running belt, carried along it. */
+  private cleats(belts: readonly number[], t: number) {
     let n = 0;
     for (const a of belts) {
       const s = this.belts[a];
-      const len = Math.hypot(s.x1 - s.x0, s.y1 - s.y0),
-        yaw = Math.atan2(s.y1 - s.y0, s.x1 - s.x0);
-      const cx = (s.x0 + s.x1) / 2,
+      const yaw = Math.atan2(s.y1 - s.y0, s.x1 - s.x0),
+        cx = (s.x0 + s.x1) / 2,
         cy = (s.y0 + s.y1) / 2;
-      const gap = 2.6,
-        bars = Math.floor(len / gap);
-      for (let i = 0; i < bars && n < STRIPE_CAPACITY; i++) {
-        const along = ((((i * gap + t * s.speed) % len) + len) % len) - len / 2;
-        placePart(this.stripeM, n++, cx, cy, 0.35, yaw, along, 0, 0, 0, 0, 1, s.width * 0.9, 1);
+      for (const along of cleatsOf(Math.hypot(s.x1 - s.x0, s.y1 - s.y0), s.speed, t)) {
+        if (n === CLEAT_CAPACITY) break;
+        placePart(this.cleatM, n++, cx, cy, CLEAT.at, yaw, along, 0, 0, 0, 0, 1, s.width * 0.9, 1);
       }
     }
-    this.target.move(STRIPES, this.stripeM, n);
+    this.target.move(CLEATS, this.cleatM, n);
   }
 
   /** The pennant: a pole on the cab's roof, and slats that wave behind it, harder the faster the dozer goes. */
@@ -533,6 +591,11 @@ export class DynamicScene {
   }
 }
 
+/** The group the coins at a rung are drawn in. */
+function coinGroup(rung: number): number {
+  return rung === 0 ? COINS : COINS_PLAINER + rung - 1;
+}
+
 /** How far the furthest vertex of a mesh is from its origin. */
 function reachOf({ positions }: Mesh): number {
   let far = 0;
@@ -541,55 +604,48 @@ function reachOf({ positions }: Mesh): number {
   return far;
 }
 
-/**
- * A barrel, about its middle, which is where the physics holds its ball: a
- * body bulging at its waist, `radius` from the middle to its ends.
- */
-function barrelBody(radius: number): Mesh {
-  const h = radius * 1.9;
-  return mergeMeshes([
-    moved(cylinder(radius * 0.8, h * 0.22, 14), 0, 0, -h / 2),
-    moved(cylinder(radius * 0.88, h * 0.56, 14), 0, 0, -h * 0.28),
-    moved(cylinder(radius * 0.8, h * 0.22, 14), 0, 0, h * 0.28),
-  ]);
+/** The pennant's pole, `height` tall, with a knob on the end of it. */
+function poleMesh(height: number): Mesh {
+  const steel = { metal: 1, tint: 0.55 };
+  return finished(
+    shop().turned(
+      [
+        [0.08, 0],
+        [0.055, height - 0.12],
+        [0.13, height - 0.08],
+        [0.13, height],
+        [0, height + 0.1],
+      ],
+      10,
+    ),
+    steel,
+  );
 }
 
-/** A barrel's two hoops, standing proud of its body a little above and below its waist. */
-function barrelHoops(radius: number): Mesh {
-  const h = radius * 1.9;
-  return mergeMeshes([
-    moved(cylinder(radius * 0.92, h * 0.07, 14), 0, 0, -h * 0.25),
-    moved(cylinder(radius * 0.92, h * 0.07, 14), 0, 0, h * 0.18),
-  ]);
+/** One bone of a Spiderdozer's leg, a unit long and about a unit across: a knuckle, a shin that thins, and a ring at the far end. */
+function boneMesh(): Mesh {
+  return finished(
+    shop().turned(
+      [
+        [0, -0.04],
+        [0.8, -0.03],
+        [1.2, 0.03],
+        [1.2, 0.1],
+        [0.8, 0.16],
+        [0.95, 0.3],
+        [0.62, 0.88],
+        [0.86, 0.9],
+        [0.86, 0.95],
+        [0.55, 0.98],
+        [0, 1],
+      ],
+      12,
+    ),
+    { metal: 0.85, tint: 1.7, rough: 0.75 },
+  );
 }
 
 /** The pennant is red, unless the hull is: then it is white, so it shows. */
 export function flagColour([r, g, b]: Rgb): Rgb {
   return r > 0.6 && g < 0.5 && b < 0.75 ? [0.95, 0.95, 0.95] : [0.9, 0.15, 0.15];
-}
-
-/**
- * A geode: a rough boulder, big as its ball, with the flat of it down on the floor where the ball rests.
- * The stone is flattened underneath, so it is moved down to stand on the ground and not hang in the air.
- */
-/** The renderer's marbling: thin veins through a turbulence. */
-const MARBLING = 3;
-/** How many times the marbling turns across a unit of the stone, and where in the turbulence every stone's veins are read from. */
-const VEIN_SCALE = 0.55,
-  VEIN_SEED = 0.37;
-
-/**
- * The veins across each geode there is room for: what tells it, in the headlights, from a lump of rubble or
- * the rock. Every stone has the same ones. A geode's place in its group moves up when one before it cracks,
- * and veins by place would jump from stone to stone as it did.
- */
-function geodeVeins(places: number): Float32Array {
-  const out = new Float32Array(places * PATTERN_STRIDE);
-  for (let i = 0; i < places; i++) out.set([MARBLING, VEIN_SCALE, VEIN_SEED, 0, ...GEODE_VEIN, 0], i * PATTERN_STRIDE);
-  return out;
-}
-
-function geodeStone(radius: number): Mesh {
-  const size = radius * 1.05;
-  return moved(scaled(lump(3), size, size, size), 0, 0, -(radius - 0.45 * size));
 }

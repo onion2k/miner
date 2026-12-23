@@ -7,13 +7,15 @@ import {
   biomeOf,
   biomeStyle,
   decorate,
-  groundTone,
+  groundLook,
   lampColour,
   tint,
   type BiomeName,
 } from '../src/biomes';
 import { FLOOR_TONES, ROCK_TONES } from '../src/palette';
-import { FOOT_TONE, PLAIN_ROCK, buildTerrain } from '../src/terrain';
+import { FOOT_TONE } from '../src/ground';
+import { SKINS } from '../src/materials';
+import { PLAIN_ROCK, buildTerrain } from '../src/terrain';
 import { IDS, caveOf } from './helpers';
 
 /** Which biome each cave of the run has: the Hollow none. */
@@ -58,16 +60,13 @@ describe('the biomes', () => {
   });
 
   it.each(IDS)('draw %s in its own palette and shape, and the Hollow in the cave’s', (id) => {
-    const { cave, terrain } = BUILT.get(id)!;
+    const { cave } = BUILT.get(id)!;
     const style = biomeStyle(cave.spec);
     const biome = biomeOf(cave.spec);
-    const want = biome ? 1 : 0;
-    for (const g of terrain.groups) expect(g.palette, `${id} group`).toBe(want);
-    expect(style.palette(0, -14)).toBe(want);
     expect(style.shape(0, -14)).toBe(biome ? biome.shape : PLAIN_ROCK);
-    expect(groundTone(cave.spec, 0, true, 1)).toEqual(ROCK_TONES[1]);
-    expect(groundTone(cave.spec, 0, false, 2)).toEqual(FLOOR_TONES[2]);
-    if (biome) expect(groundTone(cave.spec, 1, false, 0)).toEqual(biome.floor[0]);
+    const look = groundLook(cave.spec);
+    expect(look.rock).toBe(biome ? biome.rock : ROCK_TONES);
+    expect(look.floor).toBe(biome ? biome.floor : FLOOR_TONES);
   });
 
   it('shape the Hollow’s ground exactly as it was without them', () => {
@@ -157,11 +156,13 @@ describe('the biomes', () => {
       const sum = (t: readonly number[]) => t[0] + t[1] + t[2];
       expect(sum(b.floor[FOOT_TONE])).toBeLessThan(sum(b.floor[1]));
     }
-    expect(groundTone(caveOf('hollow').spec, 0, false, FOOT_TONE)).toEqual(FLOOR_TONES[FOOT_TONE]);
-    // the future's floor keeps its panels and seams, and its foot is the gutter
-    const future = biomeStyle(caveOf('west-gallery').spec);
-    expect(future.tone(1, 10, 10, false, FOOT_TONE)).toBe(FOOT_TONE);
-    expect(future.tone(1, 10, 10, false, 0)).toBeLessThan(FOOT_TONE);
+    // the future's floor is panels, one to a tile of the cave: their seams, a quarter of the way over a relief that
+    // lies on two of them, fall on the tiles' own edges
+    const { spec, grid } = caveOf('west-gallery');
+    expect(groundLook(spec).skin.floor).toBe('panels');
+    const across = 1 / SKINS.panels.scale;
+    expect(across).toBe(TILE * 2);
+    for (const origin of [grid.originX, grid.originY]) expect((((origin / across) % 0.5) + 0.5) % 0.5).toBe(0.25);
   });
 
   it('light their features only in their own cave, and drift their own air', () => {
@@ -176,5 +177,15 @@ describe('the biomes', () => {
         airParticle(caveOf(id).spec, 0, 0, () => 0.5),
         id,
       ).not.toBeNull();
+  });
+
+  it('let snow be seen by the lamps and not by a light of its own, and draw an ember along its flight', () => {
+    const at = (biome: string) => IDS.slice(1).find((id) => BIOME[id] === biome)!;
+    const snow = airParticle(caveOf(at('ice')).spec, 0, 0, () => 0.5)!;
+    expect(snow.lit).toBe(true);
+    expect(snow.alpha).toBe(0);
+    const ember = airParticle(caveOf(at('lava')).spec, 0, 0, () => 0.5)!;
+    expect(ember.shape).toBe('streak');
+    expect(ember.lit ?? false).toBe(false);
   });
 });

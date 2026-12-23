@@ -6,21 +6,43 @@
  * cave's (`cave.ts`); what has become of them is the save's. This is only the
  * rules, handed both.
  */
-import { LAMP_HEIGHT, hash, type HoleSpec, type Lamp } from './cave';
+import { LAMP_HEIGHT, LAMP_SPACING, hash, type HoleSpec, type Lamp } from './cave';
 import { project } from './matrix';
 
 /** How many lamps are lit at once near the eye, and how near a machine has to come to knock one over. */
 export const LAMP_LIGHTS = 240,
   LAMP_KNOCK = 4.2;
-/** How far a lamp's light carries, and how bright it is. */
-export const LAMP_REACH = 40,
-  LAMP_BRIGHT = 16;
+/** How far a lamp's light carries, and how bright it is: a pool under each, with the dark between them. */
+export const LAMP_REACH = 34,
+  LAMP_BRIGHT = 8;
+/** How near a light it is at half its brightness, in units, for the renderer's falloff. */
+export const FALLOFF_HALF = 4.6;
+/** How far apart lamps can stand with the usual pool under each, before what is between them is too dark to find a coin in. */
+const POOLS_MEET = 20;
+
+/**
+ * How far the lamps of a cave carry, and how bright they are. Where they stand further apart, for a cave that is mostly
+ * rock face and has few of them, each is as much stronger as it is further from the next: the Deep's floor was a third of
+ * it black, and there are coins on it.
+ */
+export function lampPower({ lampSpacing = LAMP_SPACING }: { lampSpacing?: number }): { reach: number; bright: number } {
+  const more = Math.max(1, lampSpacing / POOLS_MEET);
+  return { reach: LAMP_REACH * more, bright: LAMP_BRIGHT * more };
+}
 /**
  * The lamps over a hole: three, hanging from the dark on cords, high enough to drive under, round
  * above its rim. How high they hang, and how far the cord goes up before it is lost in the dark.
  */
 export const HOLE_LAMP_HEIGHT = 15,
   HOLE_CORD = 12;
+
+/** How far out the foot of a lamp's post goes and the hat on its head, which are what it lies on once it is down. */
+export const LAMP_FOOT = 0.31,
+  LAMP_HAT = 0.46;
+/** How far along the post its hat is. */
+const HAT_AT = LAMP_HEIGHT + 0.19;
+/** How far over one goes: past level by as much as its hat is wider than its foot. */
+const FALLEN = Math.PI / 2 - Math.atan((LAMP_HAT - LAMP_FOOT) / HAT_AT);
 
 /** Where the lamps over each hole hang: three round it, a list for each hole, in the holes' order. */
 export function holeLamps(holes: readonly HoleSpec[]): [number, number][][] {
@@ -156,16 +178,17 @@ export interface LampPose {
 
 export function lampPose(l: Lamp, k: number, down: boolean): LampPose {
   const yaw = fallYaw(k),
-    pitch = down ? 1.45 : 0;
+    pitch = down ? FALLEN : 0,
+    foot = down ? LAMP_FOOT : 0;
   const reach = l.height - 0.3;
   return {
     yaw,
     pitch,
-    post: [l.x, l.y, down ? 0.25 : 0],
+    post: [l.x, l.y, foot],
     head: [
       l.x + Math.sin(yaw) * Math.sin(pitch) * reach,
       l.y - Math.cos(yaw) * Math.sin(pitch) * reach,
-      (down ? 0.6 : 0) + Math.cos(pitch) * reach,
+      foot + Math.cos(pitch) * reach,
     ],
     postScale: l.height / LAMP_HEIGHT,
   };

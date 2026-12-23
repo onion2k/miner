@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { Autopilot } from '../src/autopilot';
 import { TILE, buildCave, nearestHole, tileCentre, type Cave, type CurrentSpec } from '../src/cave';
 import { FLOW_LOOK, RIDE, currentBelt, drainOf, flowOf } from '../src/currents';
+import { PROP_LOOKS } from '../src/dressing';
 import { Economy, memoryStore } from '../src/economy';
 import { Game } from '../src/game';
 import { checkInvariants } from '../src/invariants';
@@ -586,7 +587,11 @@ describe('the picture', () => {
   /** The groups a cave's currents add to its picture, in the order they are drawn: the strip, then its banks. */
   const drawn = (id: string) => {
     const cave = caveOf(id);
-    const flowing = new StaticScene(cave).groups(state(cave)).filter((g) => g.patterns && isFlowKind(g.patterns[0]));
+    // the lava in the pools flows too, and is what stands in the cave and not a current of it
+    const pool = PROP_LOOKS.pool.mesh();
+    const flowing = new StaticScene(cave)
+      .groups(state(cave))
+      .filter((g) => g.patterns && isFlowKind(g.patterns[0]) && g.mesh !== pool);
     return { cave, flowing };
   };
   /** How far a mesh reaches along each of its own axes. */
@@ -693,15 +698,22 @@ describe('the picture', () => {
     expect(new Set(flows.map((f) => FLOW_LOOK[f].kind)).size).toBe(3);
   });
 
-  it('draws a collar and a pit for each drain', () => {
+  it('draws a mouth down to the bottom of each drain, as it does for each hole', () => {
     for (const spec of WITH_CURRENTS) {
       const cave = caveOf(spec.id);
-      const plain = (c: Cave) => new StaticScene(c).groups(state(cave)).filter((g) => !g.patterns);
-      expect(plain(cave).length - plain(buildCave({ ...spec, currents: undefined })).length, spec.id).toBe(
-        2 * cave.drains.length,
-      );
+      const bottoms = (c: Cave) => {
+        const found = new Set<string>();
+        for (const { mesh } of new StaticScene(c).groups(state(cave), true))
+          for (let v = 0; v < mesh.positions.length; v += 3)
+            if (mesh.positions[v + 2] < -5) found.add([...mesh.positions.subarray(v, v + 3)].map(Math.round).join());
+        return found;
+      };
+      const [all, bare] = [bottoms(cave), bottoms(buildCave({ ...spec, currents: undefined }))];
+      for (const p of pitsOf(cave)) expect(all.has([p.x, p.y, -p.depth].map(Math.round).join()), spec.id).toBe(true);
+      for (const d of cave.drains) expect(bare.has([d.x, d.y, -d.depth].map(Math.round).join()), spec.id).toBe(false);
     }
-  });
+    // every cave is built twice over, which is most of the five seconds a test has
+  }, 20_000);
 
   it('cuts a drain into the floor as a hole is: level round it, and in the list the terrain cuts', () => {
     const cave = caveOf('south-gallery');

@@ -5,10 +5,8 @@
  * worked on without touching the others'.
  */
 import type { Emit } from 'artshape-render/game/particles';
-import type { Mesh } from 'artshape-render/mesh/types';
 import type { Biome, FeatureLight, Place, Prop } from './biomes';
 import type { Rgb } from './palette';
-import { gem, lump, moved, pointed, scaled } from './meshes';
 import type { Samples } from './terrain';
 
 export const GEODE: Biome = {
@@ -18,13 +16,14 @@ export const GEODE: Biome = {
     [0.055, 0.048, 0.075, 0.5],
     [0.07, 0.06, 0.095, 0.45],
     // the foot: crystal grit against the rock
-    [0.05, 0.045, 0.07, 0.6],
+    [0.043, 0.038, 0.06, 0.6],
   ],
   rock: [
     [0.06, 0.03, 0.1, 0.35],
     [0.14, 0.06, 0.22, 0.3],
     [0.36, 0.2, 0.48, 0.25],
   ],
+  skin: { floor: 'bedrock', rock: 'rock' },
   stone: { rock: [0.25, 0.12, 0.35], floor: [0.12, 0.1, 0.16] },
   lamp: [1.0, 0.75, 1.0],
   lampBright: 0.32,
@@ -32,64 +31,8 @@ export const GEODE: Biome = {
 };
 
 /** What stands in it: clusters set in the wall, spires against it, and glints and grit along the floor's edge. */
-export type GeodePropKind = 'cluster' | 'spire' | 'glint' | 'grit';
-
-/** Meshes joined into one, for a prop made of several crystals; the faces are flat, so nothing needs sharing. */
-function joined(parts: Mesh[]): Mesh {
-  const count = (k: 'positions' | 'normals' | 'uvs') => parts.reduce((n, m) => n + m[k].length, 0);
-  const positions = new Float32Array(count('positions')),
-    normals = new Float32Array(count('normals')),
-    uvs = new Float32Array(count('uvs')),
-    indices = new Uint32Array(parts.reduce((n, m) => n + m.indices.length, 0));
-  let v = 0,
-    n = 0;
-  for (const m of parts) {
-    positions.set(m.positions, v * 3);
-    normals.set(m.normals, v * 3);
-    uvs.set(m.uvs, v * 2);
-    for (let k = 0; k < m.indices.length; k++) indices[n + k] = m.indices[k] + v;
-    v += m.positions.length / 3;
-    n += m.indices.length;
-  }
-  return { positions, normals, uvs, indices };
-}
-
-/** One crystal grown from the origin along a direction, `length` long, so that it is rooted in whatever it grows from. */
-function crystal(radius: number, length: number, dx: number, dy: number, dz: number): Mesh {
-  const l = Math.hypot(dx, dy, dz) || 1;
-  const rooted = moved(gem(radius, length, 6), 0, 0, length / 2);
-  return pointed(rooted, [0, 0, 0], [(dx / l) * length, (dy / l) * length, (dz / l) * length]);
-}
-
-/** A cluster at unit size, out along +X from a point on the rock face: a fan of crystals, the long one in the middle. */
-function clusterMesh(): Mesh {
-  const fan: [number, number, number, number, number][] = [
-    // radius, length, then the way it points: out of the wall, along it and up
-    [0.34, 2.0, 1, 0, 0.1],
-    [0.26, 1.5, 1, 0.55, 0.45],
-    [0.26, 1.6, 1, -0.5, 0.3],
-    [0.22, 1.1, 0.8, 0.2, 0.95],
-    [0.2, 1.0, 0.9, -0.35, -0.6],
-    [0.16, 0.7, 0.7, 0.9, -0.3],
-  ];
-  return joined(fan.map(([r, len, dx, dy, dz]) => crystal(r, len, dx, dy, dz)));
-}
-
-/** A spire at unit size: a long crystal on a short one, a little off true, with a small one leaning at its foot. */
-function spireMesh(): Mesh {
-  return joined([
-    moved(gem(0.5, 2, 6), 0, 0, 1),
-    moved(scaled(gem(0.32, 2, 6), 1, 1, 0.45), 0.55, 0.15, 0.45),
-    crystal(0.18, 0.5, 0.5, -0.4, 0.8),
-  ]);
-}
-
-export const GEODE_MESHES: Record<GeodePropKind, () => Mesh> = {
-  cluster: clusterMesh,
-  spire: spireMesh,
-  glint: () => moved(gem(1, 2, 4), 0, 0, 1),
-  grit: () => lump(11, 3, 5),
-};
+export const GEODE_KINDS = ['cluster', 'spire', 'glint', 'grit'] as const;
+export type GeodePropKind = (typeof GEODE_KINDS)[number];
 
 /** The colours a crystal can be: a pale one, a violet and a magenta, and the lit of each (past 1, so the light seems to come from inside). */
 const DULL: Rgb[] = [

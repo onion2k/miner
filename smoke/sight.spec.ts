@@ -5,9 +5,7 @@
  * the renderer makes them.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { buildCave } from '../src/cave';
 import { RUN } from '../src/caves';
-import { buildTerrain } from '../src/terrain';
 import type { SightCompared } from '../src/debug';
 import { ready, start, watch } from './pushminer';
 
@@ -203,12 +201,9 @@ const rockIndices = (draws: readonly Draw[]) =>
 test('draws only the squares of the rock in view, and does again after comparing', async ({ page }) => {
   const problems = watch(page);
   const spec = RUN.find((c) => c.id === 'deep')!;
-  const rock = buildTerrain(
-    buildCave(spec),
-    spec.secrets.map(() => false),
-  ).groups.reduce((n, g) => n + g.mesh.indices.length, 0);
   await counting(page);
   await start(page, { coins: 3, paused: true, save: { cave: spec.id } });
+  const rock = await page.evaluate(() => window.pushminer!.rockIndices());
   const before = await frameDrawn(page);
   // the headlight's map, the occlusion's depth and the scene, all three together less than the whole rock once
   expect(rockIndices(before)).toBeGreaterThan(0);

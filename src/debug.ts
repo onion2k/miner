@@ -20,6 +20,7 @@ import { rowOf, runLine, type Row } from './ledger';
 import type { MinimapView } from './minimap';
 import { checkInvariants } from './invariants';
 import { BARREL_KIND, GEODE_KIND, KIND_NAME } from './physics';
+import type { Quality } from './quality';
 import { NO_SOURCE } from './stock';
 import { wallTiles } from './walls';
 
@@ -208,11 +209,20 @@ export interface PushminerApi {
    * sight, and the clock still, so that the grain and the particles are the same in both.
    */
   compareSight(): Promise<SightCompared>;
+  /** How many indices the rock and the floor come to with none of them left out for being off the screen. */
+  rockIndices(): number;
   /** What one update of the map costs, view and draw, in milliseconds, averaged over `runs`. */
   measureMap(runs?: number): number;
+  /** How much smoke, dust, snow and sparks there may be in the air: particles, as of the last frame drawn. */
+  inTheAir(): number;
   /** What each rung of coin detail cost when the game measured the machine at boot. */
   readonly calibration: number[];
   setCoinDetail(level: number): void;
+  /** The step of `quality.ts` the frame is drawn at, 0 for everything, and drawing it at another. */
+  readonly quality: number;
+  setQuality(level: number): void;
+  /** Every step there is, from everything down: what a frame at each is drawn with. */
+  readonly qualitySteps: readonly Quality[];
   lampsLit(): number[];
   /** The moment the currents are drawn flowing at: the game's time, as the renderer was last handed it. */
   flowClock(): number;
@@ -251,9 +261,14 @@ export interface DebugHost {
    * what a player sees. How many loose things were drawn. Whole is the rock too: it is drawn with no spans.
    */
   drawInto(view: GPUTextureView, whole: boolean, dt: number): number;
+  rockIndices(): number;
   measureMap(runs: number): number;
+  inTheAir(): number;
   calibration(): number[];
   setCoinDetail(level: number): void;
+  quality(): number;
+  setQuality(level: number): void;
+  qualitySteps(): readonly Quality[];
   lampsLit(): number[];
   flowClock(): number;
   /** How many runway lights the scene stands, by the cutting each is in. */
@@ -291,6 +306,11 @@ async function compareSight(host: DebugHost): Promise<SightCompared> {
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     }),
   );
+  // Each drawn once first and thrown away. After a frame heavier than any before it the GPU has more room for the next,
+  // and what shares corners between its triangles, as the machine does, is then blended a hair differently: two frames
+  // both drawn whole differ so, before and after it, and it is not what is being asked.
+  for (const whole of [true, false]) host.drawInto(view, whole, 0);
+  await device.queue.onSubmittedWorkDone();
   // both drawn and copied before anything is waited for, so that no frame of the page's own comes between them
   const [whole, seen] = buffers.map((buffer, k) => {
     const drew = host.drawInto(view, k === 0, 0);
@@ -498,11 +518,20 @@ export function createApi(host: DebugHost): PushminerApi {
     project: (x, y, z = 0) => host.project(x, y, z),
     measureFrame: () => host.measureFrame(),
     compareSight: () => compareSight(host),
+    rockIndices: () => host.rockIndices(),
     measureMap: (runs = 200) => host.measureMap(runs),
+    inTheAir: () => host.inTheAir(),
     get calibration() {
       return host.calibration();
     },
     setCoinDetail: (level) => host.setCoinDetail(level),
+    get quality() {
+      return host.quality();
+    },
+    setQuality: (level) => host.setQuality(level),
+    get qualitySteps() {
+      return host.qualitySteps();
+    },
     lampsLit: () => host.lampsLit(),
     flowClock: () => host.flowClock(),
   };

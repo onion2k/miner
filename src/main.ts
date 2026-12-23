@@ -11,7 +11,7 @@
  */
 import { createContext } from 'artshape-render/gpu/context';
 import { Orbit } from 'artshape-render/gpu/camera';
-import { bakeEnvironment } from 'artshape-render/render/env';
+import { bakeEnvironment, type Environment } from 'artshape-render/render/env';
 import { GameRenderer } from 'artshape-render/game/renderer';
 import type { Emit } from 'artshape-render/game/particles';
 import { buildCave, headingTurn, nearHole, type Cave, type CaveSpec } from './cave';
@@ -20,10 +20,13 @@ import { RUN } from './caves';
 import { TRACK_GAUGE } from './dozer';
 import { Input } from './input';
 import { TouchControls, isTouchDevice } from './touch';
+import { DRAUGHT } from './dressing';
 import { Economy, MAX_DRONES, WALL_NAME, browserStore, renderShop } from './economy';
 import { BOT_SCALE, BOT_SPEC } from './tools';
 import { Sound } from './audio';
-import { COIN_LADDER } from './meshes';
+import { COIN_LADDER } from './treasure';
+import { qualityLadder } from './quality';
+import { surroundings } from './surroundings';
 import { floorHeight, pitsOf } from './terrain';
 import { TrackMarks } from './tracks';
 import { SpiderGait } from './spider';
@@ -32,10 +35,13 @@ import { DRAIN_NOTE_RUN, EXIT_OPEN_NOTE, arrivalNote, drainNote, progressText } 
 import { drainFlow } from './currents';
 import { cardOf, ledgerOf, runLine, type Row } from './ledger';
 import { cameraFacing, floorImage, minimapView, type MinimapView } from './minimap';
-import { holeLamps, lampOn } from './lamps';
+import { FALLOFF_HALF, holeLamps, lampOn, lampPower } from './lamps';
 import { stashBehind, wallTiles } from './walls';
 import { StaticScene } from './scene-static';
-import { DynamicScene, TREAD_PITCH } from './scene-dynamic';
+import { BUILDS, socketsOf } from './machine';
+import { DynamicScene } from './scene-dynamic';
+import { makeReliefs } from './surfaces';
+import { SHOE_PITCH } from './track-shoes';
 import { SceneLights } from './lighting';
 import { sightOf } from './sight';
 import { CameraRig, CAMERA_HOME } from './camera';
@@ -43,7 +49,9 @@ import { calibrate, frameCost } from './calibrate';
 import { Hud, setupPad } from './hud';
 import { WALL_COLOUR, kindColour, type Rgb } from './palette';
 import * as fx from './effects';
-import { airParticle, biomeAt, featureParticle, lampColour } from './biomes';
+import { Wake } from './wake';
+import { airParticle, biomeAt, featureParticle, groundLook, lampColour } from './biomes';
+import { pressed } from './ground';
 import { Game, type GameEvents } from './game';
 import { createApi, type PushminerApi } from './debug';
 
@@ -62,10 +70,25 @@ const TRACK_PAGES = 16,
   TRACK_PAGE = 1024;
 /**
  * What drawing one frame may cost at load, CPU and GPU together, before the
- * coins step down a rung: half a 60 Hz frame, leaving the rest for the
- * physics and the browser. `?coins=0`…`3` skips the measuring and picks one.
+ * picture steps down (`quality.ts`): half a 60 Hz frame, leaving the rest for the
+ * physics and the browser. `?quality=0`…`6` skips the measuring and picks a step,
+ * and `?coins=0`…`3` a rung of the coins with nothing else given up.
  */
 const RENDER_BUDGET_MS = 8;
+/** The dust in the air, low and thin: seen only where a light that casts a shadow shines through it. */
+const DUST = {
+  density: 0.005,
+  base: 0,
+  height: 10,
+  colour: [0.92, 0.84, 0.72] as [number, number, number],
+  ambient: 0,
+  anisotropy: 0.35,
+  reach: 160,
+  steps: 16,
+  cones: 0.3,
+};
+/** How much harder the engine works for each thing before the blade: flat out at about seventy. */
+const WORK_A_BODY = 0.006;
 /** How many places near the eye are tried each frame for something drifting in a biome's air. */
 const AIR_TRIES = 4;
 /** How often the map is worked out and drawn, in seconds of game time. */
@@ -90,9 +113,13 @@ async function main() {
 
   const ctx = await createContext(canvas);
   hud.booting('compiling shaders…');
-  const renderer = new GameRenderer(ctx, LIGHT_CAPACITY, EFFECT_CAPACITY, 8192, MM_PER_UNIT);
+  const renderer = new GameRenderer(ctx, LIGHT_CAPACITY, EFFECT_CAPACITY, fx.POOL, MM_PER_UNIT);
+  // smoke, chips and sparks are drawn by a build of their own, asked for now so that the first of them is drawn right
+  renderer.askMotes();
   // the particles' fall, in world units: slower than the earth's, for sparkles that hang
   renderer.gravity = 30;
+  renderer.setRelief(makeReliefs());
+  renderer.wind = { ...DRAUGHT };
   renderer.look = {
     ...renderer.look,
     albedo: [0.8, 0.8, 0.8],
@@ -102,19 +129,23 @@ async function main() {
     sunDir: [0.3, -0.22, 0.93],
     sunColour: [0, 0, 0],
     exposure: 1.3,
-    falloffHalf: 9,
-    ambient: 0,
-    occlusion: 2,
+    // how near a lamp its light is down to half: near, so that each stands in a pool of its own with the dark between
+    falloffHalf: FALLOFF_HALF,
+    // what the cave gives back. It is on nothing where no lamp reaches: see `lit` in `materials.ts`
+    ambient: 1.25,
+    occlusion: 3,
     occlusionRadius: 2.5,
-    occlusionDirect: 0.3,
-    spotSoftness: 0.004,
+    occlusionDirect: 0.4,
+    spotSoftness: 0.012,
+    // edges smoothed over the finished picture: four samples a pixel cost six times the frame
+    antialias: 'fxaa',
     background: [0, 0, 0],
   };
   // bloom on what is past white, so lamps, the hole and coin glints spill light; any
   // lower and a run of coins into the hole, each throwing gold sparkles, is a white blob
-  renderer.post = { bloom: 0.45, threshold: 1.25, knee: 0.5, vignette: 0.32, grain: 0.02 };
+  renderer.post = { bloom: 0.3, threshold: 1.3, knee: 0.5, vignette: 0.55, grain: 0.05 };
   // For finding which stage a fault seen on one machine is in, from that machine:
-  // ?off=shadows,occlusion,post,effects,particles,points turns stages of the renderer
+  // ?off=shadows,occlusion,relief,post,effects,particles,points turns stages of the renderer
   // off, and ?day lights the cave from the sky, so it can be seen with the lamps off.
   const asked = new URLSearchParams(location.search);
   const off = new Set((asked.get('off') ?? '').split(',').filter(Boolean));
@@ -130,8 +161,6 @@ async function main() {
     };
   const daylight = asked.has('day');
   if (daylight) renderer.look = { ...renderer.look, ambient: 1, sunColour: [1, 0.97, 0.92] };
-  const env = bakeEnvironment(ctx, 'studio', { size: 128, mips: 6 });
-  renderer.setEnvironment(env.specular, env.brdf, env.mips);
   renderer.camera.fov = 42;
   renderer.camera.near = 2;
   renderer.camera.far = 700;
@@ -152,6 +181,17 @@ async function main() {
   const economy = new Economy(browserStore, RUN);
   let spec: CaveSpec = economy.cave();
   let cave: Cave = buildCave(spec);
+  /** What is raised off the cave's ground when it is struck, or driven over. */
+  let ground = fx.dustOf(groundLook(spec));
+  let around: Environment | null = null;
+  /** What there is to be seen in the cave's metal, painted for it, and the last cave's let go. */
+  const surround = () => {
+    const last = around;
+    around = bakeEnvironment(ctx, 'studio', { size: 128, mips: 6, image: surroundings(spec) });
+    renderer.setEnvironment(around.specular, around.brdf, around.mips);
+    last?.dispose();
+  };
+  surround();
   // the economy keeps the one save object for good, moving it on from cave to cave
   const save = economy.save;
   const input = new Input();
@@ -194,7 +234,7 @@ async function main() {
     exitOpened(faces, [c, s]) {
       log('exitOpened');
       sound.chime();
-      for (const [x, y] of faces) emit(fx.rockBurst(x, y, c, s));
+      for (const [x, y] of faces) emit(fx.rockBurst(x, y, c, s, ground));
       sound.smash();
       hud.note(EXIT_OPEN_NOTE, 4);
     },
@@ -214,7 +254,7 @@ async function main() {
     chamberOpened(k, faces, [c, s]) {
       log(`chamberOpened ${k}`);
       sound.chime();
-      for (const [x, y] of faces) emit(fx.rockBurst(x, y, c, s));
+      for (const [x, y] of faces) emit(fx.rockBurst(x, y, c, s, ground));
       sound.smash();
       hud.note('a hidden chamber', 3);
     },
@@ -234,7 +274,7 @@ async function main() {
       const { grade, treasure } = spec.walls[w];
       sound.chime();
       const brick = WALL_COLOUR[grade].slice(0, 3) as Rgb;
-      emit(wallTiles(cave, w).map(([x, y]) => fx.wallDust(x, y, c, s, brick)));
+      emit(wallTiles(cave, w).flatMap(([x, y]) => fx.wallDust(x, y, c, s, brick)));
       sound.smash();
       const behind = stashBehind(cave, w);
       hud.note(
@@ -268,7 +308,7 @@ async function main() {
     },
     blast(b) {
       log(`blast ${b.x.toFixed(1)},${b.y.toFixed(1)} ${b.thrown}`);
-      emit(fx.explosion(b.x, b.y, b.z));
+      emit(fx.explosion(b.x, b.y, b.z, ground));
       sound.boom();
       blasts.push({ x: b.x, y: b.y, z: b.z, left: 1 });
       const near = Math.max(0, 1 - Math.hypot(b.x - game.dozer.x, b.y - game.dozer.y) / 80);
@@ -276,7 +316,7 @@ async function main() {
     },
     geodeCracked(x, y, gems) {
       log(`geodeCracked ${x.toFixed(1)},${y.toFixed(1)} ${gems}`);
-      emit(fx.geodeShards(x, y));
+      emit(fx.geodeShards(x, y, ground));
       sound.geode();
       hud.note(
         gems ? `a geode cracks open · ${gems} ${gems === 1 ? 'gem' : 'gems'}` : 'a geode cracks open · empty',
@@ -360,7 +400,7 @@ async function main() {
     pageSize: TRACK_PAGE,
     pages: TRACK_PAGES,
     gauge: TRACK_GAUGE,
-    spacing: TREAD_PITCH,
+    spacing: SHOE_PITCH,
     length: 0.32,
     width: 1.6,
     ground: (x, y) => {
@@ -382,6 +422,7 @@ async function main() {
     scoop: economy.bucketFitted(),
     paint: economy.paint(),
     trackPages: tracks.matrices,
+    marks: pressed(groundLook(spec)),
   });
   // the Spiderdozer's legs, walked from where the dozer is; a foot landing prints the floor
   const gait = new SpiderGait();
@@ -394,17 +435,35 @@ async function main() {
     pad?.showScoop(bucket);
     hud.scoopKey(bucket);
   }
+  /** What the machine leaves in the air behind it, and each of the drones. */
+  let wake: Wake;
+  const wakes: Wake[] = [];
   /** The body the save says the machine stands on, drawn: the feet set down afresh, the tracks' run forgotten. */
   function standOn() {
     scene.setBody(save.body);
     gait.reset();
     tracks.forget(game.dozer);
+    wake = new Wake({ stack: socketsOf(BUILDS[save.body]).stack ?? null, tracks: save.body !== 'spider' });
   }
   standOn();
   let coinDetail = 0;
   const setCoinDetail = (level: number) => {
     coinDetail = Math.max(0, Math.min(COIN_LADDER.length - 1, level));
     scene.setCoinDetail(coinDetail);
+  };
+  const steps = qualityLadder(COIN_LADDER.length);
+  let quality = 0;
+  /** The frame drawn with what a step of the ladder leaves it, and all that a higher one had put back. */
+  const setQuality = (level: number) => {
+    quality = Math.max(0, Math.min(steps.length - 1, Math.round(level)));
+    const { shafts, contact, relief, coins } = steps[quality];
+    renderer.fog = { ...renderer.fog, ...DUST, density: shafts ? DUST.density : 0 };
+    renderer.economy = {
+      ...renderer.economy,
+      occlusion: contact && !off.has('occlusion'),
+      relief: relief && !off.has('relief'),
+    };
+    setCoinDetail(coins);
   };
 
   // ---- the camera ----
@@ -475,12 +534,13 @@ async function main() {
   // ---- each frame's lights and placements ----
 
   const lights = new SceneLights(LIGHT_CAPACITY, EFFECT_CAPACITY);
-  /** What is of the cave as the lights see it: each lamp's colour, and the lamps over the holes. */
+  /** What is of the cave as the lights see it: each lamp's colour, how strong they are, and the lamps over the holes. */
   const lightsOf = (c: Cave, s: CaveSpec) => ({
     lampColours: c.lamps.map((l) => lampColour(s, l.x, l.y)),
+    power: lampPower(s),
     overHoles: holeLamps(c.holes),
   });
-  let { lampColours, overHoles } = lightsOf(cave, spec);
+  let { lampColours, power, overHoles } = lightsOf(cave, spec);
   function lightUp() {
     const { world, dozer, bots, barrels, tally } = game;
     // the currents flow by the game's own clock, so a game stopped stands still and a picture is the same every run
@@ -493,6 +553,7 @@ async function main() {
       lamps: cave.lamps,
       lampOn: (k) => lampOn(cave.lamps, k, save),
       lampColour: (k) => lampColours[k],
+      lampPower: power,
       features: staticScene.features,
       featureOn: () => true,
       fountains: game.fountains.map((f) => ({ x: f.x, y: f.y, glow: f.glow, warning: f.state === 'warn' })),
@@ -504,13 +565,14 @@ async function main() {
       holes: cave.holes,
       holeLamps: overHoles,
       holePulse: tally.holePulse,
+      seen: (x, y, z) => staticScene.seen(cam.position, x, y, z),
     });
     renderer.setLights(lights.lights, lights.shadowed);
     renderer.setEffects(lights.quads, lights.count);
   }
   let awake = 0;
   /** Everything where it is, written. `whole` draws all of it, and not only what the frame can show. */
-  function upload(whole = false) {
+  function upload(whole = false, asPlayed = false) {
     const { world, stock, dozer, bots, barrels } = game;
     awake = scene.write({
       world,
@@ -524,6 +586,10 @@ async function main() {
       barrel: (i) => (barrels.flashing(i) ? 'flash' : barrels.fuseLeft(i) !== null ? 'lit' : 'idle'),
       scoop: game.scoop,
       t: game.t,
+      eye: {
+        scale: height / (2 * Math.tan((cam.fov * Math.PI) / 360)),
+        from: asPlayed ? CAMERA_HOME.radius : cam.position,
+      },
       // the sun's map wants what is off the screen, so in daylight everything is drawn; the lights are built first
       sight: whole || daylight ? undefined : sightOf(cam, lights.casting),
     });
@@ -532,20 +598,24 @@ async function main() {
 
   // ---- how much coin this machine can draw ----
 
-  /** The frame as it stands, drawn into `view` and not onto the page, the clock moved on by `dt`. Whether it drew. */
-  function drawInto(view: GPUTextureView, dt: number, whole = false): boolean {
+  /**
+   * The frame as it stands, drawn into `view` and not onto the page, the clock moved on by `dt`. Whether it drew. `asPlayed`
+   * takes every coin to be as far off as the camera is kept in play, whatever the camera is looking at now.
+   */
+  function drawInto(view: GPUTextureView, dt: number, whole = false, asPlayed = false): boolean {
     // asked for every time, since a wall hit or a change of cave between two frames lays it in spans again
     layAs(whole);
     // outside `draw` the camera may have been moved and not yet worked out
     cam.update();
     lightUp();
-    upload(whole);
+    upload(whole, asPlayed);
     return renderer.frame(view, 'redraw', dt);
   }
 
   /**
    * What a frame of the scene as it stands costs, drawn to a texture of our own rather than the canvas, so no wait
-   * to be shown is counted. `whole` draws all of it, seen or not, and leaves the scene in spans again after.
+   * to be shown is counted. `whole` draws all of it, seen or not and as though in front of the camera, and leaves the
+   * scene in spans again after.
    */
   async function measureFrame(whole = false): Promise<number> {
     const target = ctx.device.createTexture({
@@ -558,7 +628,7 @@ async function main() {
     // laid before the timing starts, so that the laying is in none of it
     layAs(whole);
     const cost = await frameCost(
-      () => drawInto(view, 1 / 60, whole),
+      () => drawInto(view, 1 / 60, whole, whole),
       () => ctx.device.queue.onSubmittedWorkDone(),
     );
     target.destroy();
@@ -570,19 +640,23 @@ async function main() {
   // The builds a flowing surface is drawn through are made when the first one is handed in, which the cave's
   // currents just were. Waited for here, so the machine is measured drawing them and the first frame shown has them.
   await renderer.prepare();
-  if (forced !== null && Number.isFinite(+forced)) setCoinDetail(+forced);
-  else {
+  const step = asked.get('quality');
+  if (step !== null && Number.isFinite(+step)) setQuality(+step);
+  else if (forced !== null && Number.isFinite(+forced)) {
+    setQuality(0);
+    setCoinDetail(+forced);
+  } else {
     hud.booting('measuring this machine…');
     await renderer.ready;
     // Measured with everything drawn, the rock too: at the way in hardly a coin is in sight, and a rung chosen by that
     // view would be finer than the machine can draw at a heap.
-    calibration = await calibrate(COIN_LADDER.length, RENDER_BUDGET_MS, setCoinDetail, () => measureFrame(true));
+    calibration = await calibrate(steps.length, RENDER_BUDGET_MS, setQuality, () => measureFrame(true));
   }
   console.info(
-    `coins: ${COIN_LADDER[coinDetail].name}`,
+    `quality: step ${quality} of ${steps.length - 1}, coins: ${COIN_LADDER[coinDetail].name}`,
     calibration.length
-      ? `(frame cost per rung, ms: ${calibration.map((ms) => ms.toFixed(1)).join(', ')}; budget ${RENDER_BUDGET_MS})`
-      : '(chosen by ?coins=)',
+      ? `(frame cost per step, ms: ${calibration.map((ms) => ms.toFixed(1)).join(', ')}; budget ${RENDER_BUDGET_MS})`
+      : '(chosen by the address)',
   );
 
   // ---- the page round the cave ----
@@ -646,6 +720,17 @@ async function main() {
     }
   }
 
+  /** The smoke and dust of every machine. The drones are electric: dust is all of theirs. */
+  function machineAir(dt: number, throttle: number) {
+    const { dozer, bots, world } = game;
+    const work = Math.min(1, Math.abs(throttle) * 0.6 + world.load * WORK_A_BODY);
+    emit(wake.step(dt, { x: dozer.x, y: dozer.y, yaw: dozer.yaw, speed: dozer.speed, work }, ground));
+    bots.forEach(({ dozer: { x, y, yaw, speed, scale } }, k) => {
+      wakes[k] ??= new Wake({ stack: null, tracks: true });
+      emit(wakes[k].step(dt, { x, y, yaw, speed, scale, work: 0 }, ground));
+    });
+  }
+
   /** The lit barrels in the bright half of a flash last frame, for a beep and a spit of sparks as each flash starts. */
   const flashed = new Set<number>();
   function fuses(dt: number) {
@@ -654,7 +739,7 @@ async function main() {
       const flash = barrels.flashing(i);
       if (flash && !flashed.has(i)) {
         sound.fuse(1 - Math.max(0, Math.min(1, (barrels.fuseLeft(i) ?? 0) / FUSE)));
-        renderer.emit(fx.fuseSparks(world.x[i], world.y[i], world.z[i]));
+        emit(fx.fuseSparks(world.x[i], world.y[i], world.z[i]));
       }
       if (flash) flashed.add(i);
       else flashed.delete(i);
@@ -703,12 +788,17 @@ async function main() {
     const cutFrom = cave;
     spec = economy.cave();
     cave = buildCave(spec);
+    surround();
     game = new Game(economy, cave, events, { speed });
-    ({ lampColours, overHoles } = lightsOf(cave, spec));
+    ({ lampColours, power, overHoles } = lightsOf(cave, spec));
+    ground = fx.dustOf(groundLook(spec));
     staticScene = new StaticScene(cave);
     scene.setBelts(spec.belts.map((b) => b.spec));
+    scene.setMarks(pressed(groundLook(spec)));
     buildStatic();
     tracks.clear();
+    // the smoke of the last cave would hang where it was in this one
+    renderer.clearParticles();
     blasts.length = 0;
     blastShake = 0;
     drainRun = { total: 0, at: -Infinity };
@@ -773,10 +863,12 @@ async function main() {
       if (f.state === 'idle') continue;
       const near = Math.max(0, 1 - Math.hypot(f.x - rig.follow[0], f.y - rig.follow[1]) / 90);
       shaking = Math.max(shaking, f.glow * near * (f.state === 'spray' ? 1 : 0.5));
-      if (Math.random() < (f.state === 'spray' ? 0.9 : 0.35)) emit(fx.fountainDust(f.x, f.y, f.state === 'spray'));
+      if (Math.random() < (f.state === 'spray' ? 0.9 : 0.35))
+        emit(fx.fountainDust(f.x, f.y, f.state === 'spray', ground));
     }
     sound.shake(Math.max(shaking, blastShake));
     biomeAir();
+    machineAir(dt, drive.throttle);
     sound.drive(drive.throttle, dozer.speed, world.load);
 
     // the counters
@@ -910,9 +1002,14 @@ async function main() {
       drawInto(view, dt, whole);
       return scene.loose;
     },
+    rockIndices: () => staticScene.rockIndices,
     measureMap,
+    inTheAir: () => renderer.particles.live,
     calibration: () => calibration,
     setCoinDetail,
+    setQuality,
+    quality: () => quality,
+    qualitySteps: () => steps,
     lampsLit: () => lights.lampsLit,
     flowClock: () => renderer.time,
     runway: () => {

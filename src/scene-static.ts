@@ -13,29 +13,52 @@
 import { FLOW_CRUST, FLOW_DRIFT, FLOW_RIPPLE, packFlow } from 'artshape-render/game/flow';
 import { MATERIAL_STRIDE, PATTERN_STRIDE, type GameGroup } from 'artshape-render/game/renderer';
 import type { Mesh } from 'artshape-render/mesh/types';
-import { LAMP_HEIGHT, TILE, type Cave } from './cave';
+import { LAMP_HEIGHT, type Cave } from './cave';
 import { FLOW_LOOK, LAVA_LIGHT, RIDE, flowLights } from './currents';
 import { WALL_STRENGTH } from './economy';
 import { HOLE_CORD, HOLE_LAMP_HEIGHT, holeLamps, lampPose } from './lamps';
-import { box, collar, cone, cylinder, gem, lump, moved, pit } from './meshes';
+import { GROUND, groundPaint, painted } from './ground';
+import { box } from './meshes';
+import { mouthOf } from './mouth';
 import { hide, identity, place, placePart } from './matrix';
-import { BAR_COLOUR, FLOOR_TONES, GEM_ALBEDO, ROCK_TONES, WALL_COLOUR, type Rgb } from './palette';
+import { FLOOR_TONES, GEM_ALBEDO, ROCK_TONES, WALL_COLOUR, type Rgb } from './palette';
 import { BAR } from './physics';
 import { spanned } from './spans';
-import { buildTerrain, type Terrain } from './terrain';
+import { seenFrom } from './hidden';
+import { buildTerrain, pitsOf, type Samples, type Terrain } from './terrain';
 import {
-  PROP_MESHES,
   biomeStyle,
   decorate,
-  groundTone,
+  groundLook,
   lampColour,
   runwayFeatures,
   tint,
   type Decor,
   type FeatureLight,
-  type PropKind,
 } from './biomes';
-import { BRICK_SIZE, standingBricks } from './walls';
+import { dressing } from './dressing';
+import { conveyor } from './conveyor';
+import { LAID, bedded, brick, ingot, mortar, type Grade } from './masonry';
+import { hash } from './noise';
+import { BRICK_SIZE, layBricks, standingBricks } from './walls';
+import { hangingLamp, lampCage, lampGlass, lampPost, runwayStud } from './lanterns';
+import {
+  BRICKWORK,
+  GIRDER,
+  GIRDER_LIT,
+  GOLD,
+  LAMP_GLASS,
+  LAMP_IRON,
+  MORTAR,
+  RUBBER,
+  SKINS,
+  STONE,
+  made,
+  vivid,
+} from './materials';
+import { join, separate } from './shapes';
+import { boulder, spire } from './stones';
+import { cutGem } from './treasure';
 
 /**
  * How wide a square of the ground is that is drawn or left out whole: 16 tiles. Squares of 32 and 48 units timed
@@ -43,14 +66,19 @@ import { BRICK_SIZE, standingBricks } from './walls';
  */
 const SPAN_SIDE = 64;
 
-/** The collar of a drain: a hole's, a shade darker, so the two are not taken for each other from the ends of a current. */
-const DRAIN_COLLAR: Rgb = [0.23, 0.16, 0.1];
-
 /** The renderer's kind of flowing surface for each of the game's. */
 const FLOW_KIND = { ripple: FLOW_RIPPLE, crust: FLOW_CRUST, drift: FLOW_DRIFT } as const;
 /** How thick a current's strip is, and how far its top stands over the level of the floor, which is never higher than nought. */
 const STRIP_THICK = 0.2,
   STRIP_TOP = 0.08;
+
+/** A stone this big across is a boulder, and is looked at; smaller, it is grit, and there are thousands. */
+const BOULDER = 0.7;
+/** What the stones are made of: the rock they fell from, its cracks finer for being near, and fixed to each and not the world. */
+const BROKEN_STONE = { ...SKINS.rock, scale: 0.3, slope: 0.9, space: 'local' as const };
+
+/** The glass of a lamp knocked over: black, or it would go on giving light. Roughness last. */
+const DEAD_GLASS = [0.003, 0.003, 0.004, 0.2];
 
 /** What has become of the cave, as the static scene is drawn from it. */
 export interface StaticState {
@@ -66,51 +94,39 @@ export interface StaticState {
 
 export class StaticScene {
   private readonly meshes = {
-    stones: [lump(1), lump(2), lump(3)],
-    spire: cone(1, 1, 6),
-    brick: box(1, 1, 1, true),
-    stud: gem(1.05, 2.3),
-    // a runway light's fitting: a short stud, its top just above the lens
-    fitting: cylinder(0.5, 0.6, 6),
-    lampPost: cylinder(0.14, LAMP_HEIGHT, 6),
-    lampHead: moved(box(0.8, 0.8, 0.9, true), 0, 0, 0.1),
-    // a shade hung from its top: a short drum
-    hanging: moved(cylinder(0.6, 0.7, 10), 0, 0, -0.7),
-    beltBase: box(1, 1, 1),
-    rail: box(1, 1, 1),
-    dropMark: box(1, 1, 1),
+    boulders: [1, 2, 3].map((seed) => separate(boulder(seed, true))),
+    grit: [1, 2, 3].map((seed) => separate(boulder(seed, false))),
+    spire: separate(spire()),
+    bricks: { 1: brick(1), 2: brick(2), 3: brick(3) },
+    ingot: ingot(),
+    mortar: mortar(),
+    studs: [1, 2, 3, 4].map(cutGem),
+    stud: runwayStud(),
+    post: lampPost(LAMP_HEIGHT),
+    cage: lampCage(),
+    glass: lampGlass(),
+    hanging: hangingLamp(HOLE_CORD),
   };
-  private readonly propMeshes = Object.fromEntries(
-    Object.entries(PROP_MESHES).map(([kind, make]) => [kind, make()]),
-  ) as Record<PropKind, Mesh>;
-  /**
-   * The floor round each hole and the pit under it, drawn at the hole. The collar leaves out the
-   * three tiles each way the floor leaves out, and a little more so no seam shows between them; see
-   * where it is placed for why that overlap does not flicker.
-   */
-  private readonly holes: { collar: Mesh; pit: Mesh }[];
-  /** The same for each drain: cut as a hole is, but with no lamp over it and no glow, and a darker collar. */
-  private readonly drains: { collar: Mesh; pit: Mesh }[];
   /**
    * Each current's strip, and a bank's for a stream: meshes of their real size, since a flowing surface is
    * drawn from the mesh's own units and one stretched to fit would have its ripples stretched with it.
    */
   private readonly strips: { bed: Mesh; bank: Mesh | null }[];
+  /** Each belt that can be bought, whole, for the same reason: made when it first runs. */
+  private readonly conveyors = new Map<number, ReturnType<typeof conveyor>>();
   /** The lights along the currents that give light, the same every time. */
   private readonly flowLit: FeatureLight[];
   /** The lamps hanging over the holes, all together. */
   private readonly overHoles: [number, number][];
-  private terrain: { key: string; features: FeatureLight[]; ground: GameGroup[] } | null = null;
+  private terrain: {
+    key: string;
+    features: FeatureLight[];
+    ground: GameGroup[];
+    samples: Samples;
+    indices: number;
+  } | null = null;
 
   constructor(private readonly cave: Cave) {
-    this.holes = cave.holes.map((h) => ({
-      collar: collar(TILE * 3 + 0.2, h.radius),
-      pit: pit(h.radius, h.depth),
-    }));
-    this.drains = cave.drains.map((d) => ({
-      collar: collar(TILE * 3 + 0.2, d.radius),
-      pit: pit(d.radius, d.depth),
-    }));
     this.strips = cave.currents.map((c) => {
       const length = Math.hypot(c.x1 - c.x0, c.y1 - c.y0);
       return {
@@ -141,42 +157,36 @@ export class StaticScene {
     return this.terrain?.features ?? [];
   }
 
+  /** How many indices the rock and the floor come to with none of them left out, as the terrain last built stands. */
+  get rockIndices(): number {
+    return this.terrain?.indices ?? 0;
+  }
+
+  /** How much of a point is seen from `eye` past the rock, 0 to 1, as the terrain last built stands. */
+  seen(eye: readonly number[], x: number, y: number, z: number): number {
+    return this.terrain ? seenFrom(this.terrain.samples, eye, x, y, z) : 1;
+  }
+
   /**
    * Everything that does not move. `whole` gives the same groups in the same order without their spans, so that all
    * of it is drawn: for measuring the machine, and for comparing with what is culled.
    */
   groups(state: StaticState, whole = false): GameGroup[] {
     const ground = this.ground(state);
-    return [
-      ...(whole ? ground.map(({ spans: _, ...group }) => group) : ground),
-      // A hundredth under the floor: where it overlaps the floor the floor wins the depth test
-      // outright, rather than the two fighting over which is drawn.
-      ...this.holes.flatMap((hole, k): GameGroup[] => {
-        const h = this.cave.holes[k];
-        return [
-          { mesh: hole.collar, matrices: at(h.x, h.y, -0.01), albedo: [0.33, 0.23, 0.145], roughness: 0.95 },
-          { mesh: hole.pit, matrices: at(h.x, h.y, 0), albedo: [0.04, 0.035, 0.05], roughness: 0.95 },
-        ];
-      }),
-      ...this.drains.flatMap((drain, k): GameGroup[] => {
-        const d = this.cave.drains[k];
-        return [
-          { mesh: drain.collar, matrices: at(d.x, d.y, -0.01), albedo: DRAIN_COLLAR, roughness: 0.95 },
-          { mesh: drain.pit, matrices: at(d.x, d.y, 0), albedo: [0.02, 0.02, 0.03], roughness: 0.95 },
-        ];
-      }),
+    const rest = [
       // the currents are always there, so they come before what comes and goes; the belts, which are bought, are last
       ...this.currents(),
       ...this.lamps(state),
       ...this.walls(state),
       ...this.belts(state),
     ];
+    return [...(whole ? ground.map(({ spans: _, ...group }) => group) : ground), ...rest.map(made)];
   }
 
   /**
    * The rock and the floor, the stones and spires on them, what grows in the biomes and the runway's fittings.
    * Made with the terrain and handed over again as it is until the terrain is built again, so a wall hit places
-   * no stone. All but the fittings are in spans.
+   * no stone. All but the fittings, and what bends in the draught, are in spans.
    */
   private ground(state: StaticState): GameGroup[] {
     const key = state.secrets.map((r) => (r ? 1 : 0)).join('') + (state.open ? 'o' : '');
@@ -187,34 +197,50 @@ export class StaticScene {
         runway = runwayFeatures(this.cave, state.open);
       // put together here, once, so the lighting is not handed a new list every frame
       const features = [...decor.lights, ...runway, ...this.flowLit];
-      this.terrain = { key, features, ground: this.laid(built, decor, runway) };
+      const indices = built.groups.reduce((n, g) => n + g.mesh.indices.length, 0);
+      this.terrain = { key, features, ground: this.laid(built, decor, runway), samples: built.samples, indices };
     }
     return this.terrain.ground;
   }
 
   /** The groups of a ground just built. */
   private laid(terrain: Terrain, decor: Decor, runway: readonly FeatureLight[]): GameGroup[] {
-    const surface: GameGroup[] = terrain.groups.map((g) => {
-      const c = groundTone(this.cave.spec, g.palette, g.rock, g.tone);
-      return { mesh: g.mesh, matrices: identity(), materials: new Float32Array(c) };
-    });
-    const stones: GameGroup[] = this.meshes.stones.map((mesh, shape) => {
-      const mine = terrain.stones.filter((st) => st.shape === shape);
-      const [m, mat] = pool(mine.length);
-      mine.forEach((st, i) => {
-        placePart(m, i, st.x, st.y, st.z, st.yaw, 0, 0, 0, 0, st.tilt, st.size[0], st.size[1], st.size[2]);
-        const base = tint(
-          this.cave.spec,
-          (st.rock ? ROCK_TONES[1] : FLOOR_TONES[0]).slice(0, 3) as Rgb,
-          st.x,
-          st.y,
-          (b) => (st.rock ? b.stone.rock : b.stone.floor),
-        );
-        const k = 0.75 + st.shade * 0.5;
-        mat.set([base[0] * k, base[1] * k, base[2] * k, 0.9], i * MATERIAL_STRIDE);
-      });
-      return { mesh, matrices: m, materials: mat, count: mine.length };
-    });
+    const { cave } = this,
+      look = groundLook(cave.spec),
+      pits = pitsOf(cave);
+    const paint = groundPaint(look, pits);
+    const [floor, rock] = painted(terrain, paint);
+    // the holes and then the drains, as `pitsOf` has them
+    const mouths = pits.map((p, k) => mouthOf(p, terrain.rims[k], paint, k >= cave.holes.length));
+    const surface: GameGroup[] = [
+      {
+        mesh: join(floor, ...mouths.map((m) => m.brink)),
+        matrices: identity(),
+        ...GROUND,
+        surface: SKINS[look.skin.floor],
+      },
+      { mesh: rock, matrices: identity(), ...GROUND, surface: SKINS[look.skin.rock] },
+      { mesh: join(...mouths.map((m) => m.shaft)), matrices: identity(), ...GROUND, surface: SKINS.rock },
+    ];
+    const stones = [this.meshes.boulders, this.meshes.grit].flatMap((meshes, small) =>
+      meshes.map((mesh, shape): GameGroup => {
+        const mine = terrain.stones.filter((st) => st.shape === shape && st.size[0] < BOULDER === (small === 1));
+        const [m, mat] = pool(mine.length);
+        mine.forEach((st, i) => {
+          placePart(m, i, st.x, st.y, st.z, st.yaw, 0, 0, 0, 0, st.tilt, st.size[0], st.size[1], st.size[2]);
+          const base = tint(
+            cave.spec,
+            (st.rock ? ROCK_TONES[1] : FLOOR_TONES[0]).slice(0, 3) as Rgb,
+            st.x,
+            st.y,
+            (b) => (st.rock ? b.stone.rock : b.stone.floor),
+          );
+          const k = 0.75 + st.shade * 0.5;
+          mat.set([base[0] * k, base[1] * k, base[2] * k, 0.9], i * MATERIAL_STRIDE);
+        });
+        return { mesh, matrices: m, materials: mat, count: mine.length, surface: BROKEN_STONE };
+      }),
+    );
     const [spireM, spireMat] = pool(terrain.spires.length);
     terrain.spires.forEach((sp, i) => {
       placePart(spireM, i, sp.x, sp.y, sp.z, sp.yaw, 0, 0, 0, 0, sp.tilt, sp.radius, sp.radius, sp.height);
@@ -228,53 +254,42 @@ export class StaticScene {
       );
       spireMat.set([top[0] * k, top[1] * k, top[2] * k, 0.85], i * MATERIAL_STRIDE);
     });
+    const stood = dressing(decor.props);
     const standing: GameGroup[] = [
       ...stones,
-      { mesh: this.meshes.spire, matrices: spireM, materials: spireMat, count: terrain.spires.length },
-      ...this.props(decor),
+      {
+        mesh: this.meshes.spire,
+        matrices: spireM,
+        materials: spireMat,
+        count: terrain.spires.length,
+        surface: SKINS.rock,
+      },
+      ...stood.filter((g) => !g.sway),
     ];
     return [
-      ...surface.map((g) => spanned(g, SPAN_SIDE, 'triangles')),
+      ...surface.map((g) => spanned({ ...g, mesh: separate(g.mesh) }, SPAN_SIDE, 'triangles')),
       ...standing.map((g) => spanned(g, SPAN_SIDE, 'placements')),
+      // what bends would bend out of its box, so it is in none and is drawn whole
+      ...stood.filter((g) => g.sway),
       ...this.fittings(runway),
-    ];
+    ].map(made);
   }
 
-  /** The runway lights' fittings: a short stud under each, glowing amber so it reads in the dark. */
+  /** The runway lights' fittings: a stud under each, its lens amber so it reads in the dark. */
   private fittings(runway: readonly FeatureLight[]): GameGroup[] {
     const [m, mat] = pool(runway.length);
     runway.forEach((l, i) => {
       placePart(m, i, l.x, l.y, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1);
-      mat.set([1.8, 0.95, 0.3, 0.4], i * MATERIAL_STRIDE);
+      mat.set([1, 0.5, 0.12, 0.4], i * MATERIAL_STRIDE);
     });
-    return [{ mesh: this.meshes.fitting, matrices: m, materials: mat, count: runway.length }];
+    return [{ mesh: this.meshes.stud, matrices: m, materials: mat, count: runway.length, surface: LAMP_GLASS }];
   }
 
-  /** What stands in the biome: a group for each kind of thing, each thing its own colour. */
-  private props(decor: Decor): GameGroup[] {
-    const byKind = new Map<PropKind, Decor['props']>();
-    for (const p of decor.props) {
-      const list = byKind.get(p.kind);
-      if (list) list.push(p);
-      else byKind.set(p.kind, [p]);
-    }
-    const out: GameGroup[] = [];
-    for (const [kind, list] of byKind) {
-      const [m, mat] = pool(list.length);
-      list.forEach((p, i) => {
-        placePart(m, i, p.x, p.y, p.z, p.yaw, 0, 0, 0, 0, p.tilt, p.size[0], p.size[1], p.size[2]);
-        mat.set([p.colour[0], p.colour[1], p.colour[2], p.roughness], i * MATERIAL_STRIDE);
-      });
-      out.push({ mesh: this.propMeshes[kind], matrices: m, materials: mat, count: list.length });
-    }
-    return out;
-  }
-
-  /** The lamps: a post each, standing or lying where it fell, a head on it, dark on one knocked over; and those over the hole. */
+  /** The lamps: a post each, standing or lying where it fell, a head on it, its glass dark on one knocked over; and those over the hole. */
   private lamps(state: StaticState): GameGroup[] {
     const { lamps } = this.cave;
     const [postM] = pool(lamps.length),
-      [headM, headMat] = pool(lamps.length);
+      [headM, glassMat] = pool(lamps.length);
     lamps.forEach((l, k) => {
       const down = state.lampsBroken.includes(k);
       const pose = lampPose(l, k, down);
@@ -283,26 +298,31 @@ export class StaticScene {
       // the glass the colour of the lamp's light, which a biome's lamps change
       const light = lampColour(this.cave.spec, l.x, l.y),
         bright = Math.max(...light);
-      const glass = light.map((c) => c / bright) as Rgb;
-      headMat.set(
-        down ? [0.18, 0.17, 0.16, 0.6] : [glass[0], glass[1] * 1.07, glass[2] * 1.09, 0.3],
+      glassMat.set(
+        down ? DEAD_GLASS : [light[0] / bright, light[1] / bright, light[2] / bright, 0.2],
         k * MATERIAL_STRIDE,
       );
     });
-    // the lamps over the hole: a cord up into the dark, and a shade on the end of it
+    // the lamps over the hole, each on a cord that goes up into the dark
     const { overHoles } = this;
-    const cordM = new Float32Array(overHoles.length * 16),
-      shadeM = new Float32Array(overHoles.length * 16);
-    overHoles.forEach(([x, y], i) => {
-      placePart(cordM, i, x, y, HOLE_LAMP_HEIGHT, 0, 0, 0, 0, 0, 0, 0.4, 0.4, HOLE_CORD / LAMP_HEIGHT);
-      placePart(shadeM, i, x, y, HOLE_LAMP_HEIGHT, 0, 0, 0, 0, 0, 0, 1.3, 1.3, 1.1);
-    });
-    const { lampPost, lampHead, hanging } = this.meshes;
+    const [hungM] = pool(overHoles.length);
+    overHoles.forEach(([x, y], i) => placePart(hungM, i, x, y, HOLE_LAMP_HEIGHT, 0, 0, 0, 0));
+    const { post, cage, glass, hanging } = this.meshes;
+    // the iron is painted on the meshes themselves, over a white that is only there to be painted
+    const iron = { albedo: [1, 1, 1] as Rgb, roughness: 0.55, surface: LAMP_IRON };
     return [
-      { mesh: lampPost, matrices: cordM, count: overHoles.length, albedo: [0.15, 0.15, 0.17], roughness: 0.6 },
-      { mesh: hanging, matrices: shadeM, count: overHoles.length, albedo: [0.75, 1.0, 0.7], roughness: 0.3 },
-      { mesh: lampPost, matrices: postM, count: lamps.length, albedo: [0.22, 0.22, 0.25], roughness: 0.5 },
-      { mesh: lampHead, matrices: headM, materials: headMat, count: lamps.length },
+      { mesh: hanging.iron, matrices: hungM, count: overHoles.length, ...iron },
+      {
+        mesh: hanging.glass,
+        matrices: hungM,
+        count: overHoles.length,
+        albedo: [0.7, 1, 0.62],
+        roughness: 0.2,
+        surface: LAMP_GLASS,
+      },
+      { mesh: post, matrices: postM, count: lamps.length, ...iron },
+      { mesh: cage, matrices: headM, count: lamps.length, ...iron },
+      { mesh: glass, matrices: headM, materials: glassMat, count: lamps.length, surface: LAMP_GLASS },
     ];
   }
 
@@ -311,53 +331,105 @@ export class StaticScene {
    * wall has taken. A gold brick is gold, and a gem set in a wall sits in the top of its brick.
    */
   private walls(state: StaticState): GameGroup[] {
-    const bricks: { b: ReturnType<typeof standingBricks>[number]; grade: number }[] = [];
-    this.cave.spec.walls.forEach((wall, w) => {
-      if (state.walls[w]) return;
-      const hurt = state.wallDamage[w] / WALL_STRENGTH[wall.grade];
-      for (const b of standingBricks(this.cave, w, hurt)) bricks.push({ b, grade: wall.grade });
-    });
-    const studs = bricks.filter(({ b }) => b.treasure !== undefined && b.treasure !== BAR);
-    const [brickM, brickMat] = pool(bricks.length);
-    bricks.forEach(({ b, grade }, i) => {
-      placePart(brickM, i, b.x, b.y, b.z, b.yaw, 0, 0, 0, 0, b.tilt, b.length, BRICK_SIZE[1], BRICK_SIZE[2]);
-      const k = b.shade;
+    const { walls } = this.cave.spec;
+    const bricks: { b: ReturnType<typeof standingBricks>[number]; grade: Grade; lie: number }[] = [];
+    const standing = walls.flatMap((_, w) => (state.walls[w] ? [] : [w]));
+    for (const w of standing) {
+      const { grade } = walls[w];
+      const hurt = state.wallDamage[w] / WALL_STRENGTH[grade];
+      // which way round each is laid is by its place in its wall, so that it is the same however it is knocked about
+      standingBricks(this.cave, w, hurt).forEach((b, i) =>
+        bricks.push({ b, grade: grade, lie: Math.floor(hash(w * 131 + i, 6, 5) * 4) }),
+      );
+    }
+    /** One brick's place, laid one way or the other end first and either way up, which leaves it leaning as it was. */
+    const lay = (m: Float32Array, i: number, { b, lie }: (typeof bricks)[number]) =>
+      placePart(
+        m,
+        i,
+        b.x,
+        b.y,
+        b.z,
+        b.yaw + (lie & 1 ? Math.PI : 0),
+        0,
+        0,
+        0,
+        0,
+        (lie & 1 ? -b.tilt : b.tilt) + (lie & 2 ? Math.PI : 0),
+        b.length / LAID,
+      );
+    const gold = bricks.filter(({ b }) => b.treasure === BAR),
+      plain = bricks.filter(({ b }) => b.treasure !== BAR);
+    const [goldM] = pool(gold.length);
+    gold.forEach((g, i) => lay(goldM, i, { ...g, lie: g.lie & 1 }));
+    // each grade the cave has is bricks of its own shape and stuff, whether or not a wall of it still stands
+    const laid = [...new Set(walls.map((w) => w.grade))].map((grade): GameGroup => {
+      const mine = plain.filter((p) => p.grade === grade);
+      const [m, mat] = pool(mine.length);
       const [r, g, bl, rough] = WALL_COLOUR[grade];
-      brickMat.set(b.treasure === BAR ? [...BAR_COLOUR, 0.2] : [r * k, g * k, bl * k, rough], i * MATERIAL_STRIDE);
+      mine.forEach((p, i) => {
+        lay(m, i, p);
+        const k = p.b.shade;
+        mat.set([r * k, g * k, bl * k, rough], i * MATERIAL_STRIDE);
+      });
+      return {
+        mesh: this.meshes.bricks[grade],
+        matrices: m,
+        materials: mat,
+        count: mine.length,
+        surface: BRICKWORK[grade],
+      };
     });
-    const [studM, studMat] = pool(studs.length);
-    studs.forEach(({ b }, i) => {
-      placePart(studM, i, b.x, b.y, b.z + BRICK_SIZE[2] / 2, 0, 0, 0, 0, 0, 0, 0.45, 0.45, 0.45);
-      studMat.set([...GEM_ALBEDO[b.treasure!], 0.2], i * MATERIAL_STRIDE);
+    const [bedM] = pool(standing.length);
+    standing.forEach((w, i) => {
+      const { x, y, z, yaw, size } = bedded(
+        layBricks(this.cave, w),
+        state.wallDamage[w] / WALL_STRENGTH[walls[w].grade],
+      );
+      placePart(bedM, i, x, y, z, yaw, 0, 0, 0, 0, 0, ...size);
+    });
+    // each stone is cut its own way, so a kind of them is a group
+    const studs = this.meshes.studs.map((mesh, k): GameGroup => {
+      const mine = plain.filter(({ b }) => b.treasure === k + 1);
+      const [m] = pool(mine.length);
+      mine.forEach(({ b }, i) =>
+        placePart(m, i, b.x, b.y, b.z + BRICK_SIZE[2] / 2, 0, 0, 0, 0, 0, 0, 0.45, 0.45, 0.45),
+      );
+      return { mesh, matrices: m, count: mine.length, albedo: vivid(GEM_ALBEDO[k + 1]), ...STONE };
     });
     return [
-      { mesh: this.meshes.brick, matrices: brickM, materials: brickMat, count: bricks.length },
-      { mesh: this.meshes.stud, matrices: studM, materials: studMat, count: studs.length },
+      ...laid,
+      {
+        mesh: this.meshes.mortar,
+        matrices: bedM,
+        count: standing.length,
+        albedo: [0.15, 0.138, 0.122],
+        roughness: 0.95,
+        surface: MORTAR,
+      },
+      { mesh: this.meshes.ingot, matrices: goldM, count: gold.length, ...GOLD },
+      ...studs,
     ];
   }
 
   /**
-   * Each running belt: its bed, a rail down either side, and a bar across where it ends. With two belts in
-   * a cave, the bar is what says where each one delivers, and it is taller than the bed so it shows on both sides.
+   * Each running belt: its bed, what it stands in, and what it delivers over. With two belts in a cave, the last is
+   * what says where each one delivers, and it is taller than the bed so it shows on both sides.
    */
   private belts(state: StaticState): GameGroup[] {
     const out: GameGroup[] = [];
     for (const a of state.belts) {
       const s = this.cave.spec.belts[a].spec;
-      const len = Math.hypot(s.x1 - s.x0, s.y1 - s.y0),
-        yaw = Math.atan2(s.y1 - s.y0, s.x1 - s.x0);
-      const cx = (s.x0 + s.x1) / 2,
-        cy = (s.y0 + s.y1) / 2;
-      const base = new Float32Array(16);
-      placePart(base, 0, cx, cy, 0, yaw, 0, 0, 0, 0, 0, len, s.width, 0.35);
-      const rails = new Float32Array(32);
-      placePart(rails, 0, cx, cy, 0, yaw, 0, s.width / 2 + 0.3, 0, 0, 0, len, 0.6, 0.9);
-      placePart(rails, 1, cx, cy, 0, yaw, 0, -s.width / 2 - 0.3, 0, 0, 0, len, 0.6, 0.9);
-      out.push({ mesh: this.meshes.beltBase, matrices: base, albedo: [0.12, 0.12, 0.14], roughness: 0.7 });
-      out.push({ mesh: this.meshes.rail, matrices: rails, albedo: [0.75, 0.55, 0.2], roughness: 0.4 });
-      const mark = new Float32Array(16);
-      placePart(mark, 0, s.x1, s.y1, 0, yaw, 0, 0, 0, 0, 0, 1.4, s.width + 1.8, 0.55);
-      out.push({ mesh: this.meshes.dropMark, matrices: mark, albedo: [0.4, 0.9, 0.45], roughness: 0.45 });
+      if (!this.conveyors.has(a)) this.conveyors.set(a, conveyor(Math.hypot(s.x1 - s.x0, s.y1 - s.y0), s.width));
+      const { bed, frame, mark } = this.conveyors.get(a)!;
+      const yaw = Math.atan2(s.y1 - s.y0, s.x1 - s.x0);
+      const middle = new Float32Array(16),
+        end = new Float32Array(16);
+      place(middle, 0, (s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2, 0, yaw);
+      place(end, 0, s.x1, s.y1, 0, yaw);
+      out.push({ mesh: bed, matrices: middle, albedo: [0.05, 0.048, 0.045], roughness: 0.75, surface: RUBBER });
+      out.push({ mesh: frame, matrices: middle, albedo: [0.5, 0.5, 0.5], roughness: 0.5, surface: GIRDER });
+      out.push({ mesh: mark, matrices: end, albedo: [0.5, 0.5, 0.5], roughness: 0.5, surface: GIRDER_LIT });
     }
     return out;
   }
@@ -422,10 +494,4 @@ function pool(n: number): [Float32Array, Float32Array] {
   const m = new Float32Array(Math.max(1, n) * 16);
   if (!n) hide(m, 0);
   return [m, new Float32Array(Math.max(1, n) * MATERIAL_STRIDE)];
-}
-
-function at(x: number, y: number, z: number): Float32Array {
-  const m = new Float32Array(16);
-  place(m, 0, x, y, z);
-  return m;
 }

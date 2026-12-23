@@ -1,6 +1,7 @@
 /**
- * The machine as drawn: the player's dozer and the drones, built from parts
- * in `machine.ts`. What is drawn has to agree with what the physics pushes
+ * The machine as drawn: the player's dozer and the drones, assembled in
+ * `machine.ts` from the parts in `machine-parts.ts`, which have tests of
+ * their own. What is drawn has to agree with what the physics pushes
  * with, take paint on the right parts and not the others, carry its lights
  * and its pennant where the lighting and the scene put them, and stay
  * within a triangle budget so the hero object never becomes the frame's cost.
@@ -23,15 +24,25 @@ import {
   bucketPieces,
 } from '../src/dozer';
 import { SceneLights } from '../src/lighting';
-import { ANCHORS, ENVELOPE, TRIANGLE_BUDGET, bladeMesh, machineMeshes, scoopMesh } from '../src/machine';
+import {
+  ANCHORS,
+  BUILDS,
+  ENVELOPE,
+  TRIANGLE_BUDGET,
+  assemble,
+  bladeMesh,
+  machineMeshes,
+  scoopMesh,
+} from '../src/machine';
+import { SHOES } from '../src/track-shoes';
 import { GEODE_KIND, makeWorld } from '../src/physics';
-import { GEODE_COLOUR } from '../src/palette';
-import { PATTERN_STRIDE } from 'artshape-render/game/renderer';
+import { cleatsOf } from '../src/conveyor';
 import { DynamicScene } from '../src/scene-dynamic';
+import { separate } from '../src/shapes';
 import { PAINTS } from '../src/economy';
 import { runCapacity } from '../src/stock';
 import { holeLamps } from '../src/lamps';
-import { RUN, TEST_GRID, caveOf, gameIn, grid } from './helpers';
+import { MARKS, RUN, TEST_GRID, caveOf, gameIn, grid } from './helpers';
 
 const machine = machineMeshes();
 const tris = (m: Mesh) => m.indices.length / 3;
@@ -75,9 +86,8 @@ describe('the machine as drawn', () => {
 
   it('is more than boxes, and under budget', () => {
     const total = Object.values(machine).reduce((n, m) => n + tris(m), 0) + tris(bladeMesh(6.5));
-    expect(total).toBeGreaterThan(1500);
+    expect(total).toBeGreaterThan(6000);
     expect(total).toBeLessThan(TRIANGLE_BUDGET);
-    expect(tris(machine.drone)).toBeGreaterThan(20);
     for (const [name, mesh] of Object.entries(machine)) {
       expect(tris(mesh), `${name} has faces`).toBeGreaterThan(0);
       for (let i = 0; i < mesh.normals.length; i += 3)
@@ -93,7 +103,9 @@ describe('the machine as drawn', () => {
       [...vertices(machine.paint)].some(([x, y, z]) => Math.hypot(x - px, y - py) < 0.6 && z <= pz && z > pz - 1.5),
       'roof under the pole',
     ).toBe(true);
-    expect(near(machine.drone, ANCHORS.beacon, 0.6)).toBe(true);
+    const drone = assemble(BUILDS.drone).meshes;
+    expect(near(drone.glass, ANCHORS.beacon, 0.6)).toBe(true);
+    expect(near(drone.glass, ANCHORS.droneLamp, 0.5)).toBe(true);
   });
 
   it('is lit from its own headlamps and cab light, where the mesh puts them', () => {
@@ -172,6 +184,7 @@ describe('the dynamic scene’s machines', () => {
       botBladeWidth: BOT_SPEC.bladeWidth,
       bladeWidth: 6.5,
       paint: PAINTS[0],
+      marks: MARKS,
       trackPages: [],
     });
     return { scene, tints };
@@ -187,23 +200,123 @@ describe('the dynamic scene’s machines', () => {
       expect(painted).not.toContain(machineMeshesOf(scene)[other]);
   });
 
-  it('draws each drone from the same parts as the player, at its scale, with its own extras', () => {
+  it('draws each drone at its scale, from a build of its own', () => {
     const { scene } = build();
-    const parts = machineMeshesOf(scene);
-    const drones = scene.groups.filter((g) => g.matrices.length === 3 * 16);
-    expect(drones.length).toBeGreaterThanOrEqual(4);
-    const meshes = drones.map((g) => g.mesh);
+    const drone = assemble(BUILDS.drone).meshes;
+    const drones = scene.groups.filter((g) => g.matrices.length === 3 * 16).map((g) => g.mesh);
     for (const part of ['paint', 'dark', 'metal', 'glass'] as const) {
-      const shared = meshes.some((m) => m === parts[part] || m.indices.length >= parts[part].indices.length);
-      expect(shared, `drones carry the ${part}`).toBe(true);
+      expect(
+        drones.some((m) => m.indices.length === drone[part].indices.length),
+        `drones carry their ${part}`,
+      ).toBe(true);
+      expect(drones, `and not the player's`).not.toContain(machineMeshesOf(scene)[part]);
     }
+  });
+
+  it('is metal where it is plated, and paint again where it is painted', () => {
+    const { scene } = build();
+    const hull = () => scene.groups.find((g) => g.mesh === machineMeshesOf(scene).paint)!;
+    expect(hull().surface?.metal ?? 0).toBe(0);
+    scene.setPaint(PAINTS.find((p) => p.id === 'chrome')!);
+    expect(hull().surface?.metal).toBe(1);
+    expect(hull().roughness).toBeLessThan(0.15);
+    scene.setPaint(PAINTS[1]);
+    expect(hull().surface?.metal ?? 0).toBe(0);
+  });
+
+  it('keeps the paint bought when the next thing is bought', () => {
+    const { scene } = build();
+    const hull = () => scene.groups.find((g) => g.mesh === machineMeshesOf(scene).paint)!;
+    const yellow = hull().albedo;
+    scene.setPaint(PAINTS[1]);
+    const red = hull().albedo;
+    expect(red).not.toEqual(yellow);
+    scene.setBlade(10);
+    expect(hull().albedo, 'handed over again with the blade').toEqual(red);
+  });
+
+  it('runs its shoes round the tracks so that those on the ground stay where they are as it drives over them', () => {
+    const moved = new Map<number, { m: Float32Array; count: number }>();
+    const scene = new DynamicScene(
+      {
+        setDynamic: () => undefined,
+        move: (group, m, count) => moved.set(group, { m: Float32Array.from(m), count: count ?? -1 }),
+        tint: () => undefined,
+      },
+      {
+        bodyCapacity: runCapacity(RUN).bodies,
+        kindCapacity: runCapacity(RUN).kinds,
+        belts: [],
+        bots: 3,
+        botScale: BOT_SCALE,
+        botBladeWidth: BOT_SPEC.bladeWidth,
+        bladeWidth: 6.5,
+        paint: PAINTS[0],
+        marks: MARKS,
+        trackPages: [],
+      },
+    );
+    const solid = grid();
+    const mine = new Dozer(solid, TEST_GRID),
+      drone = new Dozer(solid, TEST_GRID, BOT_SCALE);
+    Object.assign(mine, { x: 3, y: -5, yaw: 0.6 });
+    Object.assign(drone, { x: -9, y: 4, yaw: 2.1 });
+    const TREADS = 10;
+    const shoes = () => {
+      scene.write({
+        world: makeWorld(10, solid, TEST_GRID, []),
+        brickGrade: new Uint8Array(10),
+        dozer: mine,
+        bots: [{ dozer: drone }],
+        belts: [],
+        flag: false,
+        tracks: { counts: [], dirty: new Set<number>() },
+        legs: null,
+        barrel: () => 'idle' as const,
+        t: 0,
+      });
+      const { m, count } = moved.get(TREADS)!;
+      return Array.from({ length: count }, (_, i) => [...m.subarray(i * 16, i * 16 + 16)]);
+    };
+    const before = shoes();
+    expect(before, 'a shoe for every place round both tracks of both machines').toHaveLength(2 * 2 * SHOES);
+    const by = 0.2;
+    for (const d of [mine, drone]) {
+      d.x += Math.cos(d.yaw) * by;
+      d.y += Math.sin(d.yaw) * by;
+      d.trackLeft += by;
+      d.trackRight += by;
+    }
+    const after = shoes();
+    let lying = 0,
+      over = 0;
+    before.forEach((was, i) => {
+      const now = after[i];
+      const went = Math.hypot(now[12] - was[12], now[13] - was[13]);
+      // the shoe's own up is its third column: down, it is under the wheels; up, over them
+      if (was[10] < 0 && Math.abs(now[14] - was[14]) < 1e-6 && Math.abs(was[8]) + Math.abs(was[9]) < 1e-6) {
+        lying++;
+        expect(went, `shoe ${i} slid`).toBeLessThan(1e-4);
+      }
+      if (was[10] > 0 && Math.abs(now[14] - was[14]) < 1e-6 && Math.abs(was[8]) + Math.abs(was[9]) < 1e-6) {
+        over++;
+        expect(went, `shoe ${i} goes on twice as far as the machine`).toBeCloseTo(2 * by, 4);
+      }
+    });
+    expect(lying).toBeGreaterThan(15);
+    expect(over).toBeGreaterThan(15);
   });
 });
 
 describe('the geode as drawn', () => {
-  it('has veins of crystal across its stone, the same on every one, so it is told from rubble and rock', () => {
+  it('has crystal in its stone, violet and lit, in the same place as it on every one, so it is told from rubble and rock', () => {
+    const moves = new Map<number, { m: Float32Array; count?: number }>();
     const scene = new DynamicScene(
-      { setDynamic: () => undefined, move: () => undefined, tint: () => undefined },
+      {
+        setDynamic: () => undefined,
+        move: (g, m, count) => moves.set(g, { m: m.slice(), count }),
+        tint: () => undefined,
+      },
       {
         bodyCapacity: runCapacity(RUN).bodies,
         kindCapacity: runCapacity(RUN).kinds,
@@ -213,24 +326,20 @@ describe('the geode as drawn', () => {
         botBladeWidth: BOT_SPEC.bladeWidth,
         bladeWidth: 6.5,
         paint: PAINTS[0],
+        marks: MARKS,
         trackPages: [],
       },
     );
-    const group = scene.groups[scene.geodesGroup];
-    const places = group.matrices.length / 16;
-    expect(places).toBeGreaterThanOrEqual(runCapacity(RUN).kinds[GEODE_KIND]);
-    const patterns = group.patterns!;
-    expect(patterns, 'a pattern for every geode there is room for').toHaveLength(places * PATTERN_STRIDE);
-    for (let i = 0; i < places; i++) {
-      const at = patterns.subarray(i * PATTERN_STRIDE, (i + 1) * PATTERN_STRIDE);
-      expect(at[0], 'marbling: thin veins').toBe(3);
-      expect(at[1], 'a few veins across a stone its size').toBeGreaterThan(0);
-      // the same seed on each: a geode's place in the group moves up when one before it cracks, and its veins must not change with it
-      expect(at[2]).toBe(patterns[2]);
-      const vein = [...at.subarray(4, 7)];
-      vein.forEach((c, k) => expect(c, 'brighter than the stone').toBeGreaterThan(GEODE_COLOUR[k]));
-      expect(vein[2], 'violet: more blue than green').toBeGreaterThan(vein[1]);
-    }
+    const stone = scene.groups[scene.geodesGroup],
+      heart = scene.groups[scene.heartsGroup];
+    for (const g of [stone, heart])
+      expect(g.matrices.length / 16, 'room for every geode').toBeGreaterThanOrEqual(runCapacity(RUN).kinds[GEODE_KIND]);
+    const [r, g, b] = heart.albedo!;
+    expect(b, 'violet: more blue than red, and more red than green').toBeGreaterThan(r * 1.3);
+    expect(r).toBeGreaterThan(g * 1.5);
+    heart.albedo!.forEach((c, k) => k !== 1 && expect(c, 'brighter than the stone').toBeGreaterThan(stone.albedo![k]));
+    expect(heart.surface!.glow, 'and lit').toBeGreaterThan(0);
+    expect(stone.surface!.glow ?? 0).toBe(0);
   });
 });
 
@@ -252,6 +361,7 @@ describe('the Spiderdozer as drawn', () => {
       botBladeWidth: BOT_SPEC.bladeWidth,
       bladeWidth: 6.5,
       paint: PAINTS[0],
+      marks: MARKS,
       trackPages: [],
     });
     const tracked = scene.machineParts;
@@ -298,11 +408,12 @@ describe('the belts of the cave being played', () => {
       botBladeWidth: BOT_SPEC.bladeWidth,
       bladeWidth: 6.5,
       paint: PAINTS[0],
+      marks: MARKS,
       trackPages: [],
     });
     const cave = caveOf('south-gallery');
     const game = gameIn('south-gallery');
-    const length = (b: { spec: { x0: number; y0: number; x1: number; y1: number } }) =>
+    const length = (b: { spec: { x0: number; y0: number; x1: number; y1: number; speed: number } }) =>
       Math.hypot(b.spec.x1 - b.spec.x0, b.spec.y1 - b.spec.y0);
     const frame = (belts: number[]) =>
       scene.write({
@@ -317,18 +428,19 @@ describe('the belts of the cave being played', () => {
         barrel: () => 'idle',
         t: 0,
       });
+    const ribs = (b: Parameters<typeof length>[0]) => [...cleatsOf(length(b), b.spec.speed, 0)].length;
     // the group the bars on the running belts are drawn in
-    const STRIPES = 16;
+    const CLEATS = 16;
     frame([0]);
-    const south = moves.get(STRIPES)!;
-    expect(south, 'the south gallery’s belt running, with its bars').toBe(Math.floor(length(cave.spec.belts[0]) / 2.6));
+    const south = moves.get(CLEATS)!;
+    expect(south, 'the south gallery’s belt running, with its bars').toBe(ribs(cave.spec.belts[0]));
     // the east gallery's belt is longer, so it carries more bars: they are its bars that are drawn after the swap
     const east = caveOf('east-gallery');
     expect(length(east.spec.belts[0])).not.toBeCloseTo(length(cave.spec.belts[0]), 0);
     scene.setBelts(east.spec.belts.map((b) => b.spec));
     frame([0]);
-    const after = moves.get(STRIPES)!;
-    expect(after).toBe(Math.min(160, Math.floor(length(east.spec.belts[0]) / 2.6)));
+    const after = moves.get(CLEATS)!;
+    expect(after).toBe(ribs(east.spec.belts[0]));
     expect(after).not.toBe(south);
   });
 });
@@ -420,18 +532,19 @@ describe('the scoop as drawn', () => {
       botBladeWidth: BOT_SPEC.bladeWidth,
       bladeWidth: 6.5,
       paint: PAINTS[0],
+      marks: MARKS,
       trackPages: [],
     });
     const BLADE_GROUP = 9;
     const plain = scene.groups[BLADE_GROUP].mesh;
-    expect(plain.positions).toEqual(bladeMesh(6.5).positions);
+    expect(plain.positions).toEqual(separate(bladeMesh(6.5)).positions);
     scene.setScoop(true);
     expect(scene.groups[BLADE_GROUP].mesh.positions, 'the bucket, in the blade’s group').toEqual(
-      scoopMesh(6.5).positions,
+      separate(scoopMesh(6.5)).positions,
     );
     scene.setBlade(10);
     expect(scene.groups[BLADE_GROUP].mesh.positions, 'a wider blade bought: a wider bucket').toEqual(
-      scoopMesh(10).positions,
+      separate(scoopMesh(10)).positions,
     );
     expect(scene.groups[BLADE_GROUP].matrices, 'a matrix of its own').not.toBe(scene.groups[5].matrices);
 

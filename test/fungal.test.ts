@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildCave, nearCutting } from '../src/cave';
 import { airParticle, beat, decorate, biomeStyle, featureParticle } from '../src/biomes';
-import { FUNGAL_MESHES } from '../src/fungal';
+import { FUNGAL_KINDS } from '../src/fungal';
 import { buildTerrain } from '../src/terrain';
 import { specOf } from './helpers';
 
@@ -17,7 +17,7 @@ const decor = decorate(spec, buildTerrain(cave, hidden, biomeStyle(spec)).sample
 describe('the fungal biome', () => {
   it('stands only fungal kinds in the Warrens, and several of them', () => {
     const kinds = new Set(decor.props.map((p) => p.kind));
-    for (const k of kinds) expect(Object.keys(FUNGAL_MESHES), String(k)).toContain(k);
+    for (const k of kinds) expect(FUNGAL_KINDS, String(k)).toContain(k);
     expect(kinds.size).toBeGreaterThanOrEqual(4);
   });
 

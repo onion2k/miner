@@ -50,7 +50,7 @@ export function drainOf(c: CurrentSpec): HoleSpec | null {
   const [dx, dy] = flowOf(c);
   const past = c.drain.radius + DRAIN_GAP;
   // on a whole unit each way, where the cave's spec aimed it: the lattice the floor is drawn on, so that the
-  // collar meets the floor in a straight edge
+  // square the floor leaves for it is centred on it
   return {
     x: Math.round(c.x1 + dx * past),
     y: Math.round(c.y1 + dy * past),
@@ -94,19 +94,19 @@ type Rgb = [number, number, number];
 export const FLOW_LOOK = {
   water: {
     kind: 'ripple',
-    albedo: [0.02, 0.12, 0.2] as Rgb,
+    albedo: [0.012, 0.072, 0.12] as Rgb,
     second: [0.1, 0.42, 0.55] as Rgb,
     roughness: 0.08,
     scale: 1,
     glow: 0,
     /** The foam along each bank: its colour, how wide it lies, and how fine its pattern is beside the stream's. */
-    foam: [0.75, 0.9, 0.95] as Rgb,
+    foam: [0.45, 0.54, 0.57] as Rgb,
     foamWidth: 0.8,
     foamScale: 2.2,
   },
   lava: {
     kind: 'crust',
-    albedo: [0.05, 0.03, 0.028] as Rgb,
+    albedo: [0.03, 0.018, 0.017] as Rgb,
     second: [1, 0.24, 0.03] as Rgb,
     roughness: 0.85,
     scale: 1,
@@ -115,7 +115,7 @@ export const FLOW_LOOK = {
   ice: {
     kind: 'drift',
     // bluer and darker than the vault's own pale floor, or a slide laid on ice is lost in it
-    albedo: [0.16, 0.36, 0.6] as Rgb,
+    albedo: [0.1, 0.22, 0.36] as Rgb,
     second: [0.92, 0.96, 1] as Rgb,
     roughness: 0.22,
     scale: 1,

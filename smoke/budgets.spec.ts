@@ -15,6 +15,8 @@
  *   goes; a cave is held to the worst of the six caves that stood before the bigger ones were made, in the same
  *   view and the same run, with the allowance below. The plan said the median; it is the fastest round because
  *   what else the machine is doing comes and goes by more than the caves differ and only ever slows a frame.
+ *   It is drawn with nothing given up and the coins as fine as they come, which is what a machine like this one
+ *   shows, and the most a frame can be asked for.
  *
  *   npm run smoke -- smoke/budgets.spec.ts                      hold both
  *   BUDGETS_UPDATE=1 npm run smoke -- smoke/budgets.spec.ts     write the swap baseline again
@@ -181,7 +183,7 @@ test('every cave swaps in under a second, and no slower than it did', async ({ p
 test('every cave draws a frame no heavier than the worst of the old ones, in each view', async ({ page }, info) => {
   test.setTimeout(420_000);
   const problems = watch(page);
-  await start(page, { seed: 5, paused: true });
+  await start(page, { seed: 5, paused: true, coins: 0 });
   await page.evaluate(() => window.pushminer!.pause());
   const ids = RUN.map((c) => c.id);
   expect(ids, 'the old caves are all in the run').toEqual(expect.arrayContaining(OLD_CAVES));

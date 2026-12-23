@@ -79,13 +79,22 @@ async function scene(page: Page, view: View, frames = 120, at?: [number, number,
   );
 }
 
+/** The last step down the page can take (`src/quality.ts`): no shafts, no contact shading, no relief, the plainest coins. */
+const PLAINEST = 6;
+
 /**
  * The game started for a scene: seeded, paused, and the dozer put on the cave's floor by its hole. A machine
  * comes into a cave in the dark of its way in, and the page is black by how dark it is where the machine
- * stands, so a scene that did not move it would be a picture of the fade and not of the cave.
+ * stands, so a scene that did not move it would be a picture of the fade and not of the cave. `drawn` is the rung of
+ * the coins, or everything given up; the plainest coins and nothing else, unless said.
  */
-async function begin(page: Page, save?: SaveSetup) {
-  await start(page, { seed: 11, paused: true, save });
+async function begin(page: Page, save?: SaveSetup, drawn: number | 'plainest' = 3) {
+  await start(page, {
+    seed: 11,
+    paused: true,
+    save,
+    ...(drawn === 'plainest' ? { coins: null, quality: PLAINEST } : { coins: drawn }),
+  });
   const dark = await page.evaluate(() => {
     const api = window.pushminer!;
     api.pause();
@@ -615,6 +624,50 @@ test.describe('what it looks like', () => {
     expect(problems).toEqual([]);
   });
 
+  // gold, a bar, three of the stones (no cave has all four) and a barrel, near enough to tell what each is made of, and the
+  // coins as fine as they come
+  test('the treasure, up close', async ({ page }) => {
+    const problems = watch(page);
+    await begin(page, inCave('north-vault'), 0);
+    const [x, y] = await yard(page);
+    await page.evaluate(
+      ([x, y]) => {
+        const api = window.pushminer!;
+        api.pause();
+        api.teleport(x - 2, y - 13, 1.45);
+        api
+          .bodies('coin')
+          .slice(0, 24)
+          .forEach((c, k) =>
+            api.place(c.slot, x - 4 + (k % 6) * 1.7, y - 1.5 + Math.floor(k / 6) * 1.6, 0.6 + (k % 3)),
+          );
+        (['emerald', 'sapphire', 'diamond', 'gold bar'] as const).forEach((gem, k) => {
+          const [b] = api.bodies(gem);
+          api.place(b.slot, x - 3.5 + k * 3, y - 4.5, 1.2);
+        });
+        api.place(api.bodies('barrel')[0].slot, x + 8, y + 1, 1.1);
+        api.step(90);
+        api.look(x + 1, y - 0.5, { azimuth: -1.2, polar: 0.85, radius: 20 });
+        api.step(1);
+      },
+      [x, y],
+    );
+    await hideStats(page);
+    await expect(cave(page)).toHaveScreenshot('treasure.png', CANVAS_ONLY);
+    expect(problems).toEqual([]);
+  });
+
+  // what a machine that can hardly draw it is shown: every step down taken, which still has to read as the same cave
+  test('the east gallery, with everything given up that can be', async ({ page }) => {
+    const problems = watch(page);
+    await begin(page, inCave('east-gallery', { drones: 1 }), 'plainest');
+    const heap = await page.evaluate(() => window.pushminer!.content().heaps[0]);
+    await scene(page, { x: heap.x, y: heap.y, azimuth: -Math.PI / 2, polar: 0.62, radius: 78 });
+    await hideStats(page);
+    await expect(cave(page)).toHaveScreenshot('plainest.png', CANVAS_ONLY);
+    expect(problems).toEqual([]);
+  });
+
   // the foot of the rock, up close, in every cave: where the floor meets the wall, and what lies there
   for (const [name, id] of [
     ['hollow', 'hollow'],
@@ -666,10 +719,12 @@ test.describe('what it looks like', () => {
     await page.evaluate(
       ([x, y]) => {
         const api = window.pushminer!;
-        // the fuse burns out, and the picture is taken while the coins are still in the air
-        api.step(24);
-        api.look(x, y, { azimuth: 0.6, polar: 1.1, radius: 46 });
-        api.step(1);
+        // the fuse burns out, and the picture is taken while the coins are still in the air: a frame drawn at a time,
+        // since the fire and the smoke are moved on only by a frame that is drawn, and the camera parked for each
+        for (let k = 0; k < 25; k++) {
+          api.look(x, y, { azimuth: 0.6, polar: 1.1, radius: 46 });
+          api.step(1);
+        }
       },
       [barrel.x, barrel.y],
     );
@@ -700,13 +755,15 @@ test.describe('what it looks like', () => {
       const off = (b: { x: number; y: number }) => Math.hypot(b.x - barrels[0].x, b.y - barrels[0].y);
       const barrel = api.bodies('barrel').reduce((a, b) => (off(b) < off(a) ? b : a));
       api.lightBarrel(barrel.slot, 0.05);
-      // the fuse burns out in three frames, and the picture is taken twenty or so after
-      api.step(24);
       return { x: (heaps[0].x + hole.x) / 2, y: (heaps[0].y + hole.y) / 2 };
     });
     await page.evaluate(({ x, y }) => {
-      window.pushminer!.look(x, y, { azimuth: 0.9, polar: 0.85, radius: 55 });
-      window.pushminer!.step(1);
+      const api = window.pushminer!;
+      // the fuse burns out in three frames, and the picture is taken twenty or so after, every one of them drawn
+      for (let k = 0; k < 25; k++) {
+        api.look(x, y, { azimuth: 0.9, polar: 0.85, radius: 55 });
+        api.step(1);
+      }
     }, at);
     expect((await page.evaluate(() => window.pushminer!.events())).some((e) => e.startsWith('blast'))).toBe(true);
     await hideStats(page);
@@ -778,9 +835,10 @@ test.describe('what it looks like', () => {
       ([x, y]) => {
         const api = window.pushminer!;
         // the fuse burns out, the geode is gone, and the picture is taken while its gems are still in the air
-        api.step(14);
-        api.look(x, y, { azimuth: 0.5, polar: 1.0, radius: 30 });
-        api.step(1);
+        for (let k = 0; k < 15; k++) {
+          api.look(x, y, { azimuth: 0.5, polar: 1.0, radius: 30 });
+          api.step(1);
+        }
       },
       [geode.x, geode.y],
     );

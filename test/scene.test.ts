@@ -4,11 +4,18 @@ import type { GameGroup } from 'artshape-render/game/renderer';
 import { lookAt, multiply, perspective } from 'artshape-render/gpu/camera';
 import { CAMERA_HOME, CameraRig } from '../src/camera';
 import { SceneLights, type LightState } from '../src/lighting';
+import { ENVELOPE } from '../src/machine';
+import { BLADE_HEIGHT } from '../src/dozer';
 import { biomeStyle, decorate } from '../src/biomes';
+import { dressing } from '../src/dressing';
 import { StaticScene, type StaticState } from '../src/scene-static';
 import { buildTerrain } from '../src/terrain';
-import { holeLamps } from '../src/lamps';
-import { layBricks } from '../src/walls';
+import { LAMP_BRIGHT, LAMP_REACH, holeLamps } from '../src/lamps';
+import { WALL_STRENGTH } from '../src/economy';
+import { LAID, bedded } from '../src/masonry';
+import { MORTAR } from '../src/materials';
+import { placePart } from '../src/matrix';
+import { BRICK_SIZE, COURSES, layBricks, standingBricks } from '../src/walls';
 import { IDS, caveOf } from './helpers';
 
 /** The South Gallery: a wall, a chamber, a way out, and lamps. */
@@ -45,6 +52,61 @@ describe('the static scene', () => {
     expect(brickGroup(state())).toBeDefined();
     const down = scene.groups(state({ walls: WALLS.map(() => true) }));
     expect(down.some((g) => g.materials && g.count === bricks)).toBe(false);
+  });
+
+  it('lays each brick one way round or the other, and leaves it where it was and leaning as it was', () => {
+    const hurt = 0.6,
+      damage = WALLS.map((w) => hurt * WALL_STRENGTH[w.grade]);
+    const want = WALLS.flatMap((_, w) => standingBricks(cave, w, hurt));
+    const { matrices: m } = scene
+      .groups(state({ wallDamage: damage }))
+      .find((g) => g.materials && g.count === want.length)!;
+    const plain = new Float32Array(16),
+      ways = new Set<string>();
+    want.forEach((b, i) => {
+      placePart(plain, 0, b.x, b.y, b.z, b.yaw, 0, 0, 0, 0, b.tilt);
+      const own = m.subarray(i * 16, i * 16 + 16);
+      const turned = [0, 4, 8].map((c) => {
+        const along = [0, 1, 2].reduce((sum, k) => sum + own[c + k] * plain[c + k], 0);
+        expect(Math.abs(along), `brick ${i}, axis ${c / 4}`).toBeCloseTo(c ? 1 : b.length / LAID, 4);
+        return along < 0 ? '-' : '+';
+      });
+      for (const k of [12, 13, 14]) expect(own[k]).toBeCloseTo(plain[k], 4);
+      ways.add(turned.join(''));
+    });
+    // turned over and not mirrored, or it would be inside out
+    expect([...ways].sort()).toEqual(['+++', '+--', '-+-', '--+'].sort());
+  });
+
+  it('beds a wall in mortar that is inside it, and takes that down with it', () => {
+    WALLS.forEach((_, w) => {
+      const bricks = layBricks(cave, w),
+        { x, y, z, size } = bedded(bricks);
+      const [along, over] = Math.abs(Math.sin(bricks[0].yaw)) > 0.5 ? [y, x] : [x, y];
+      const [us, vs] =
+        Math.abs(Math.sin(bricks[0].yaw)) > 0.5
+          ? [bricks.map((b) => b.y), bricks.map((b) => b.x)]
+          : [bricks.map((b) => b.x), bricks.map((b) => b.y)];
+      const ends = (sign: number) => Math.max(...us.map((u, i) => u * sign + bricks[i].length / 2));
+      for (const sign of [-1, 1]) {
+        expect(along * sign + size[0] / 2).toBeLessThan(ends(sign) - 0.05);
+        expect(along * sign + size[0] / 2).toBeGreaterThan(ends(sign) - 0.2);
+        expect(over * sign + size[1] / 2).toBeLessThan(Math.max(...vs.map((v) => v * sign)) + BRICK_SIZE[1] / 2 - 0.05);
+      }
+      expect(z + size[2] / 2).toBeLessThan(COURSES * BRICK_SIZE[2] - 0.15);
+      // a brick is knocked as much as 0.45 out of its place, and as far into the wall as out of it
+      const beaten = bedded(bricks, 1).size;
+      for (const k of [0, 1]) expect(size[k] - beaten[k], 'crumbled back from both sides').toBeGreaterThan(0.9);
+      expect(beaten[1]).toBeGreaterThan(1);
+    });
+    const bed = (s: StaticState) => scene.groups(s).find((g) => g.surface === MORTAR)!;
+    const beds = (s: StaticState) => bed(s).count;
+    const across = (s: StaticState) => Math.hypot(...bed(s).matrices.subarray(4, 7));
+    expect(across(state({ wallDamage: WALLS.map((w) => WALL_STRENGTH[w.grade] * 0.7) }))).toBeLessThan(
+      across(state()) - 0.6,
+    );
+    expect(beds(state())).toBe(WALLS.length);
+    expect(beds(state({ walls: WALLS.map((_, w) => w === 0) }))).toBe(WALLS.length - 1);
   });
 
   it('lays a lamp knocked over on the floor, its head dark', () => {
@@ -124,27 +186,58 @@ describe('the ground in spans', () => {
     });
   };
 
-  it.each(IDS)('of %s: the surface, stones, spires and props, every one of them as the renderer takes it', (id) => {
-    const c = caveOf(id);
-    const built = buildTerrain(
-      c,
-      c.spec.secrets.map(() => false),
-      biomeStyle(c.spec),
-      false,
-    );
-    const kinds = new Set(decorate(c.spec, built.samples).props.map((p) => p.kind)).size;
-    const groups = new StaticScene(c).groups(still(c));
-    const inSpans = groups.filter((g) => g.spans);
-    for (const g of inSpans) accepted(g);
-    expect(inSpans.filter((g) => g.spans!.of === 'triangles')).toHaveLength(built.groups.length);
-    // three shapes of stone, the spires, and a group for each kind of prop
-    expect(inSpans.filter((g) => g.spans!.of === 'placements')).toHaveLength(3 + 1 + kinds);
-    // and they are the first of the list: what stands on the ground is left whole after it
-    expect(groups.slice(0, inSpans.length).every((g) => g.spans)).toBe(true);
+  it.each(IDS)(
+    'of %s: the floor, the rock, the holes, stones, spires and props, every one of them as the renderer takes it',
+    (id) => {
+      const c = caveOf(id);
+      const built = buildTerrain(
+        c,
+        c.spec.secrets.map(() => false),
+        biomeStyle(c.spec),
+        false,
+      );
+      const stood = dressing(decorate(c.spec, built.samples).props);
+      const groups = new StaticScene(c).groups(still(c));
+      const inSpans = groups.filter((g) => g.spans);
+      for (const g of inSpans) accepted(g);
+      expect(inSpans.filter((g) => g.spans!.of === 'triangles')).toHaveLength(built.groups.length + 1);
+      // three shapes of boulder and three of grit, the spires, and what stands there but for what bends
+      expect(inSpans.filter((g) => g.spans!.of === 'placements')).toHaveLength(
+        3 + 3 + 1 + stood.filter((g) => !g.sway).length,
+      );
+      // which would bend out of its box: the renderer takes no spans of it
+      const bent = groups.filter((g) => g.sway);
+      expect(bent).toHaveLength(stood.filter((g) => g.sway).length);
+      expect(bent.every((g) => !g.spans)).toBe(true);
+      // and they are the first of the list: what stands on the ground is left whole after it
+      expect(groups.slice(0, inSpans.length).every((g) => g.spans)).toBe(true);
+    },
+  );
+
+  it('shares no corner between two triangles of anything drawn in spans, but where both are flat', () => {
+    // the GPU blends across shared corners differently from where a draw of them begins, and what is off the screen is
+    // left out by beginning somewhere else: see `separate`, and `smoke/sight.spec.ts`, which reads the picture itself
+    for (const id of IDS) {
+      const c = caveOf(id);
+      for (const [g, { mesh }] of new StaticScene(c)
+        .groups(still(c))
+        .filter((q) => q.spans)
+        .entries()) {
+        const { normals: n, indices } = mesh;
+        const used = new Uint8Array(n.length / 3);
+        for (const v of indices) used[v] = Math.min(2, used[v] + 1);
+        for (let t = 0; t < indices.length; t += 3) {
+          if (![0, 1, 2].some((k) => used[indices[t + k]] > 1)) continue;
+          for (const k of [1, 2])
+            for (let r = 0; r < 3; r++)
+              if (n[indices[t] * 3 + r] !== n[indices[t + k] * 3 + r]) expect.fail(`${id}: group ${g} shares a corner`);
+        }
+      }
+    }
   });
 
-  /** The groups of the ground: the ones in spans, and the runway's fittings after them, which are kept with them. */
-  const ground = (groups: GameGroup[]) => groups.slice(0, groups.filter((g) => g.spans).length + 1);
+  /** The groups of the ground: the ones in spans, and after them what bends and the runway's fittings, which are kept with them. */
+  const ground = (groups: GameGroup[]) => groups.slice(0, groups.filter((g) => g.spans || g.sway).length + 1);
 
   it('hands over the same ground after a wall is hit, a lamp knocked over or a belt bought', () => {
     const c = caveOf('east-gallery');
@@ -214,12 +307,35 @@ describe('the lights', () => {
     ...over,
   });
 
-  it('light the dozer with two headlights, one shadowed, and a cab light, and the lamps in view', () => {
+  it('light the dozer with two lenses, their beam and a cab light, and the lamps in view', () => {
     const lights = new SceneLights(256, 256).build(base());
-    expect(lights.shadowed).toHaveLength(1);
     expect(lights.lampsLit.length).toBeGreaterThan(0);
-    // two headlights, the cab, the lamps, and the three over the hole, in view
-    expect(lights.lights.count).toBe(3 + lights.lampsLit.length + 3);
+    // two lenses and a beam, the cab, the lamps, and the three over the hole and the light they throw down, in view
+    expect(lights.lights.count).toBe(4 + lights.lampsLit.length + 4);
+  });
+
+  it('make the lamps as strong as the cave says, and the usual where it does not, and look as far for them as they carry', () => {
+    const lampsOf = (over: Partial<LightState>) => {
+      const { lights, lampsLit } = new SceneLights(256, 256).build(base(over));
+      const [x, y] = [cave.lamps[lampsLit[0]].x, cave.lamps[lampsLit[0]].y];
+      const all = Array.from({ length: lights.count }, (_, k) => lights.get(k)!);
+      return { lit: lampsLit.length, first: all.find((l) => Math.hypot(l.position[0] - x, l.position[1] - y) < 1e-3)! };
+    };
+    const usual = lampsOf({}),
+      strong = lampsOf({ lampPower: { reach: LAMP_REACH * 3, bright: LAMP_BRIGHT * 2 } });
+    expect(usual.first.radius).toBeCloseTo(LAMP_REACH, 4);
+    expect(strong.first.radius).toBeCloseTo(LAMP_REACH * 3, 4);
+    expect(strong.first.intensity / usual.first.intensity).toBeCloseTo(2, 4);
+    expect(strong.lit).toBeGreaterThan(usual.lit);
+  });
+
+  it('cast one shadow, the headlights’, from a beam that begins clear of the blade, or the machine would light its own steel', () => {
+    const { casting, shadowed } = new SceneLights(256, 256).build(base({ dozer: { x: 3, y: -14, yaw: 0 } }));
+    expect(casting).toHaveLength(1);
+    expect(shadowed).toHaveLength(1);
+    const [{ position }] = casting;
+    expect(position[0] - 3).toBeGreaterThan(ENVELOPE.front);
+    expect(position[2]).toBeGreaterThan(BLADE_HEIGHT);
   });
 
   it('list the lamps that cast a shadow, where they are and which way, afresh each time', () => {
@@ -233,12 +349,12 @@ describe('the lights', () => {
       // the pool holds a unit vector; the shadow's matrix makes its own of whatever it is handed
       expect(cast.direction[k] / Math.hypot(...cast.direction)).toBeCloseTo(l.direction![k], 4);
     }
-    // the outer of the headlight's two cone angles, in degrees
-    expect(cast.outer).toBe(36);
+    // the outer of the beam's two cone angles, in degrees
+    expect(cast.outer).toBe(38);
     expect(cast.radius).toBe(l.radius);
   });
 
-  it('add a drone’s two lights, the sealing line, the vein and the magnet when there are any', () => {
+  it('add a drone’s lens, beam and beacon, the sealing line, the vein and the magnet when there are any', () => {
     const plain = new SceneLights(256, 256).build(base()).lights.count;
     const busy = new SceneLights(256, 256).build(
       base({
@@ -248,7 +364,7 @@ describe('the lights', () => {
         magnet: { x: 0, y: -8, radius: 4, strength: 5 },
       }),
     ).lights.count;
-    expect(busy).toBe(plain + 2 + 1 + 1 + 1);
+    expect(busy).toBe(plain + 3 + 1 + 1 + 1);
   });
 
   it('light a biome’s features in view when they are on, beating, and never crowd out the lamps', () => {
@@ -298,6 +414,44 @@ describe('the lights', () => {
     lights.forget();
     expect(lights.featuresLit).toEqual([]);
     expect(lights.lampsLit).toEqual([]);
+  });
+
+  it('well up out of a hole from down in its shaft, and lay next to nothing over the mouth of it', () => {
+    const well = (pulse: number) => {
+      const { lights, quads } = new SceneLights(256, 256).build(base({ holePulse: [pulse] }));
+      const under = Array.from({ length: lights.count }, (_, k) => lights.get(k)!).filter((l) => l.position[2] < 0);
+      return { under, laid: quads[3] };
+    };
+    expect(well(0).under).toEqual([]);
+    const [[one], [three]] = [well(1).under, well(3).under];
+    expect([one.position[0], one.position[1]]).toEqual([HOLE.x, HOLE.y]);
+    expect(three.intensity).toBeGreaterThan(one.intensity);
+    // at its brightest the glow over it is a haze: any more, and the shaft is a flat pale dish
+    expect(well(3).laid).toBeLessThan(0.25);
+  });
+
+  it('flash as a barrel goes off, and are out of the way of its fire', () => {
+    const { x, y } = cave.lamps[0];
+    const at = (left: number) =>
+      new SceneLights(256, 256).build(base({ view: camera(x, y), blasts: [{ x, y, z: 1, left }] }));
+    const quiet = new SceneLights(256, 256).build(base({ view: camera(x, y) }));
+    expect(at(1).count).toBe(quiet.count + 1);
+    expect(at(0.45).count).toBe(quiet.count);
+    // what it lights goes on longer than the flash does
+    expect(at(0.45).lights.count).toBe(quiet.lights.count + 1);
+  });
+
+  it('glow from a lamp only as far as the rock lets it be seen', () => {
+    const glows = (seen?: LightState['seen']) => {
+      const l = new SceneLights(256, 256).build(base({ seen }));
+      return { count: l.count, bright: Array.from({ length: l.count }, (_, k) => l.quads[k * 8 + 3]) };
+    };
+    const open = glows();
+    expect(open.count).toBeGreaterThan(3);
+    expect(glows(() => 0).count).toBe(0);
+    const half = glows(() => 0.5);
+    expect(half.count).toBe(open.count);
+    half.bright.forEach((b, k) => expect(b).toBeCloseTo(open.bright[k] / 2, 5));
   });
 
   it('glow the hole only while something is going down it, and never past capacity', () => {

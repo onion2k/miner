@@ -29,25 +29,23 @@ export const WALL_COLOUR: [number, number, number, number][] = [
   [0.2, 0.22, 0.27, 0.45],
 ];
 /** The floor's shades, and the rock's: steep and dark, steep, and the tops; roughness last. */
-export const FLOOR_TONES = [
+export const FLOOR_TONES: [number, number, number, number][] = [
   [0.27, 0.19, 0.12, 0.95],
   [0.3, 0.212, 0.134, 0.95],
   [0.325, 0.232, 0.148, 0.93],
   // the foot of the rock: the floor a shade darker and greyer where the scree lies
   [0.215, 0.158, 0.105, 0.96],
 ];
-export const ROCK_TONES = [
+export const ROCK_TONES: [number, number, number, number][] = [
   [0.045, 0.047, 0.06, 0.9],
   [0.08, 0.082, 0.1, 0.88],
   [0.12, 0.1, 0.082, 0.92],
 ];
-/** The colour of the floor where a track has pressed it down. */
-export const TRACK_MARK: Rgb = [0.185, 0.13, 0.08];
 
 /** A geode's rough outside: a dull stone with a little violet in it, to say that it is not a plain rock. */
 export const GEODE_COLOUR: Rgb = [0.36, 0.27, 0.44];
-/** The veins of crystal across it: amethyst, and bright enough to catch the headlights before the stone does. */
-export const GEODE_VEIN: Rgb = [0.8, 0.38, 1.35];
+/** The crystal in it: amethyst, which catches the headlights before the stone does. */
+export const GEODE_CRYSTAL: Rgb = [0.4, 0.05, 0.85];
 
 /** The colour a kind of thing is, loose: a coin, a gem, a gold bar, a clay brick, a barrel, a geode. Every kind has one. */
 export function kindColour(kind: number): Rgb {

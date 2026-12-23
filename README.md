@@ -339,6 +339,7 @@ cave in one go: the Hollow cleared and driven out of with the keys, through the 
     src/figure.ts         a figure of coins as the page says it, with a comma at the thousands
     src/walls.ts          the brick walls as bricks: laid, beaten, treasure set in them, coming apart
     src/lamps.ts          which lamps are lit, knocked over, and worth lighting this frame
+    src/lanterns.ts       the shapes of the lamps: on a post, over a hole, and the runway's studs
     src/impacts.ts        what driving into a wall or a chamber's rock does
     src/tally.ts          a run of things into the hole, and how hot it is
     src/barrels.ts        barrels: fuses lit by the player, flashing, and the blast that throws what is near
@@ -351,24 +352,46 @@ cave in one go: the Hollow cleared and driven out of with the keys, through the 
     src/right-of-way.ts   the road the player's machine is on, and how a drone gets out of it
     src/autopilot.ts      the player's dozer driven by the drones' mind, for playing the whole game through
     src/nav.ts            the way round the rock and the heaps, for the drones
-    src/terrain.ts        the cave to look at: the rock and floor as one faceted surface over the tiles, the scree at the foot of the walls, and the stones on it
+    src/terrain.ts        the cave to look at: the rock and floor as two skins over the tiles, the scree at the foot of the walls, and where the stones on it are
+    src/ground.ts         the ground's colours, by the place: packed, damp and dusty, darker at the foot of the rock, and what a track presses
+    src/mouth.ts          the mouth of a hole: from the floor's own edge over a broken lip and down the rock
+    src/stones.ts         the shapes of the boulders, the grit and the spires
     src/biomes.ts         each gallery's world: its palette and rock, how it blends in, what stands in it, its lights and air
+    src/dressing.ts       what stands in each world as groups for the renderer: its shape, what it is made of, what glows and what bends in the draught
+    src/plants.ts         the shapes of what grows: ferns, grass, vines, trees, mushrooms and fungus
+    src/minerals.ts       the shapes of what does not: ice, crystal, obsidian, basalt, snow, and the crust round a pool of lava
+    src/fixtures.ts       the shapes of what somebody left: crates, masts and tubes of neon
     src/noise.ts          smooth noise, for rock, floor and the patches a world creeps in by
     src/tracks.ts         the marks the tracks press into the floor, kept a page at a time, the oldest fading
     src/scene-static.ts   what does not move, as groups for the renderer: ground, hole, the way out, walls, lamps, belts
-    src/scene-dynamic.ts  what moves, written each frame: bodies, machines, treads, stripes, pennant, track marks
-    src/lighting.ts       each frame's lights and glows
+    src/scene-dynamic.ts  what moves, written each frame: bodies, machines, treads, belts' ribs, pennant, track marks
+    src/lighting.ts       each frame's lights and glows, and which of them cast a shadow
+    src/materials.ts      what things are made of: gold, cut stone, steel, paint, and everything plain
+    src/surroundings.ts   what a cave's metal has round it to reflect, painted for each cave
+    src/quality.ts        what a slower machine's frame does without, and in what order: light in the dust, shadows, scratches and dents, then coins
     src/sight.ts          what a frame can show, by the camera and the lamp that casts, so that loose things out of sight are not drawn
     src/spans.ts          a group that stands still sorted by the square of floor, so that a pass draws only the squares it sees
     src/camera.ts         the camera rig: fixed, chase and free
-    src/calibrate.ts      how much coin this machine can draw
+    src/calibrate.ts      how much this machine can draw: down the steps of quality until a frame fits
     src/minimap.ts        what the minimap shows, turned with the camera: the holes, the currents and the drains, the way out, the drones, what is left to bank, and the floor
     src/hud.ts            the page round the cave: counters, tally, notes, the minimap, the black layer of the fade, a phone's buttons
     src/palette.ts        the colours things are drawn in
-    src/effects.ts        the bursts of particles: glass, chips, dust, sparkle
+    src/effects.ts        the bursts of particles: glass, chips, dust, fire, sparks, splashes, sparkle
+    src/wake.ts           what a machine leaves in the air behind it: smoke from its stack, dust from its tracks
+    src/hidden.ts         whether the rock stands between the eye and a lamp, so that its glow is not laid over the rock
     src/audio.ts          every sound, synthesised: clinks, thunks, the engine, the rumble
-    src/meshes.ts         flat-shaded shapes: coin, gem, box, cone, ball, stone, the hole's collar and pit
-    src/machine.ts        the bulldozer and the robo-dozers as drawn, part by part, and where their lights attach
+    src/treasure.ts       the shapes of the coin at each size on the screen, the four cut stones and the gold bar
+    src/drum.ts           the shape of a barrel, and the seals on it that light up with its fuse
+    src/masonry.ts        the shapes of the bricks, clay, stone and bound in iron, standing and fallen, and what they are laid in
+    src/nodule.ts         the shape of a geode: the stone, and the crystal seen in its splits
+    src/conveyor.ts       the shape of a belt, and the ribs that run along it
+    src/meshes.ts         the plainest flat-shaded shapes: box, slab, square
+    src/machine.ts        the bulldozer, the Spiderdozer and the robo-dozers as drawn: which parts each is built of, and where its lights attach
+    src/machine-parts.ts  the shelf of parts they are built from, a slot at a time: chassis, running gear, engine, cab, lights, topknot
+    src/machine-tools.ts  what a machine pushes with, drawn where the physics pushes: the blade and the bucket
+    src/track-shoes.ts    a track's shoes, and where each is on its way round the wheels
+    src/shapes.ts         what made things are made with: boxes, plates, wheels and rods with worn edges
+    src/surfaces.ts       what is too fine to model: scratches, dents, cracked rock, trodden dirt, cooled lava, ice and floor panels, worked out when the page loads
     src/spider.ts         the Spiderdozer's eight legs, walking in two sets from where the body is
     src/matrix.ts         column-major placements
     src/input.ts          the keyboard: driving, and a few one-shot keys (the horn, the scoop's two)

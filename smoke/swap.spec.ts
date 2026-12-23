@@ -42,7 +42,40 @@ async function counting(page: Page) {
   });
 }
 
-const held = (page: Page) => page.evaluate(() => (window as unknown as { gpuLive: () => number }).gpuLive());
+/**
+ * How many are held, once what is only passing has gone: the least of several readings over a third of a second. A cave's
+ * surroundings are read back a face at a time after it is swapped into, through a buffer each that is let go at once, and
+ * a count taken in the middle of that is one over. What is really left behind is in every reading.
+ */
+const held = (page: Page) =>
+  page.evaluate(async () => {
+    let least = Infinity;
+    for (let i = 0; i < 12; i++) {
+      least = Math.min(least, (window as unknown as { gpuLive: () => number }).gpuLive());
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return least;
+  });
+
+test('nothing of one cave hangs in the air of the next', async ({ page }) => {
+  const problems = watch(page);
+  await start(page, { seed: 3, paused: true, save: { cave: 'north-vault', bank: 0 } });
+  const air = await page.evaluate(() => {
+    const a = window.pushminer!;
+    a.pause();
+    // snow, and a barrel's smoke and fire, which are the longest there is of anything
+    a.lightBarrel(a.bodies('barrel')[0].slot, 0.1);
+    for (let k = 0; k < 40; k++) a.step(1);
+    const before = a.inTheAir();
+    a.goto('hollow');
+    a.step(1);
+    return { before, after: a.inTheAir() };
+  });
+  expect(air.before).toBeGreaterThan(200);
+  // what the machine itself puts out in a frame, and no more
+  expect(air.after).toBeLessThan(10);
+  expect(problems).toEqual([]);
+});
 
 test('every way out swaps in under a second, and twenty swaps leave no more behind than one', async ({
   page,

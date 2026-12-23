@@ -72,9 +72,16 @@ export function watch(page: Page): string[] {
  */
 export async function start(
   page: Page,
-  options: { save?: SaveSetup; raw?: string; coins?: number | null; seed?: number; paused?: boolean } = {},
+  options: {
+    save?: SaveSetup;
+    raw?: string;
+    coins?: number | null;
+    quality?: number;
+    seed?: number;
+    paused?: boolean;
+  } = {},
 ) {
-  const { save, raw, coins = 3, seed, paused: startPaused } = options;
+  const { save, raw, coins = 3, quality, seed, paused: startPaused } = options;
   // chance from a seed before the page's own scripts run, so even where the heaps are is the same every run
   if (seed !== undefined)
     await page.addInitScript((n) => {
@@ -94,6 +101,7 @@ export async function start(
     }, written);
   const query = new URLSearchParams();
   if (coins !== null) query.set('coins', String(coins));
+  if (quality !== undefined) query.set('quality', String(quality));
   if (startPaused) query.set('paused', '1');
   await page.goto(query.size ? `/?${query.toString()}` : '/');
   await ready(page);
