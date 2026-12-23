@@ -255,13 +255,13 @@ describe('a cavern', () => {
  * otherwise than it was looked at, by a change to its shapes or to the carving, is to be seen and written again here.
  */
 const CELLS: Record<string, string> = {
-  hollow: '0527141a2b338dda',
-  'south-gallery': 'e8ecc51f261572eb',
-  'east-gallery': 'ed4743400e653687',
-  'north-vault': '68f1bc03b4535415',
-  warrens: 'ef4722ed13b2e8f0',
+  hollow: '32162f0eb5e55791',
+  'south-gallery': '629e6ef9b680f563',
+  'east-gallery': '5fc2906cab0d1f45',
+  'north-vault': '94f929c152034f0a',
+  warrens: '652829953e77c034',
   'west-gallery': '31062828b9ccf252',
-  deep: '5e99a47678596875',
+  deep: '2ab4b58481e05fc8',
 };
 
 describe('every cave of the run', () => {

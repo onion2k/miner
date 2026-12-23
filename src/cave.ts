@@ -601,6 +601,43 @@ export function carveShapes(grid: Grid, shapes: readonly Shape[]): Uint8Array {
   return cells;
 }
 
+/** How thick rock has to be, each way, to stand; and how far from a brick wall it is left be, since it holds the wall's ends. */
+const STOUT = 3,
+  HOLDS = 2;
+
+/**
+ * Takes the spikes off the rock, in place. Where the rounded pieces a cave is carved from meet they leave prongs of rock
+ * between them a tile or two wide, and a loose rock here and there. The machine slides along rock it meets at a slant
+ * and is stopped by what it meets square on, so it was caught on them in the open floor, under its own blade where they
+ * could not be seen. So rock stands only as part of a piece three tiles each way, and what is thinner is floor.
+ *
+ * What is thin on purpose is left: a pillar or a row the plan puts back by its tiles, and the rock either end of a brick
+ * wall. Chambers and the way out count as rock, so nothing is opened through to them.
+ */
+export function withoutSpikes(
+  cells: Uint8Array,
+  { cols, rows }: Pick<Grid, 'cols' | 'rows'>,
+  shapes: readonly Shape[],
+  walls: readonly (readonly [number, number, number, number])[],
+): void {
+  const stands = new Uint8Array(cells.length);
+  const rocky = (x: number, y: number) => x < 0 || y < 0 || x >= cols || y >= rows || cells[y * cols + x] !== OPEN;
+  const mark = (x0: number, y0: number, x1: number, y1: number) => {
+    for (let y = Math.max(0, y0); y <= Math.min(rows - 1, y1); y++)
+      for (let x = Math.max(0, x0); x <= Math.min(cols - 1, x1); x++) stands[y * cols + x] = 1;
+  };
+  // every piece of the size that is rock all through, those half off the grid's edge too
+  for (let y = 1 - STOUT; y < rows; y++)
+    for (let x = 1 - STOUT; x < cols; x++) {
+      let all = true;
+      for (let k = 0; k < STOUT * STOUT && all; k++) all = rocky(x + (k % STOUT), y + Math.floor(k / STOUT));
+      if (all) mark(x, y, x + STOUT - 1, y + STOUT - 1);
+    }
+  for (const s of shapes) if (s.kind === 'rect' && s.rock) mark(...s.tiles);
+  for (const [x0, y0, x1, y1] of walls) mark(x0 - HOLDS, y0 - HOLDS, x1 + HOLDS, y1 + HOLDS);
+  for (let t = 0; t < cells.length; t++) if (cells[t] === ROCK && !stands[t]) cells[t] = OPEN;
+}
+
 export function buildCave(spec: CaveSpec): Cave {
   const grid = gridOf(spec),
     { cols, rows } = grid;
@@ -620,6 +657,12 @@ export function buildCave(spec: CaveSpec): Cave {
     carveEllipse(cells, grid, c.cx, c.cy, c.rx, c.ry, c.seed, SECRET + k, true);
     carveRect(cells, grid, wall[0], wall[1], wall[2], wall[3], SECRET + k, true);
   });
+  withoutSpikes(
+    cells,
+    grid,
+    spec.shapes,
+    spec.walls.map((w) => w.tiles),
+  );
   const lamps = placeLamps(cells, spec, grid);
   return {
     spec,

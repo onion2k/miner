@@ -43,7 +43,7 @@ export const WING_SWEEP = 0.24;
 /** How far each track's middle is from the pivot, across. */
 export const TRACK_GAUGE = 2.15;
 /** The circle the hull is kept off the rock by. */
-const BODY_RADIUS = 3.6;
+export const BODY_RADIUS = 3.6;
 /** How square on to the rock a machine has to be driving, as the cosine off straight at it, to be stopped rather than slide. */
 const SQUARE_ON = 0.9;
 /**

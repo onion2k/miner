@@ -56,6 +56,10 @@ the game to whatever it happened to draw that day.
   share again, since the bank has not moved. A drain is never in `cave.holes`:
   nav, the foreman, the autopilot, the tally and the minimap's holes read that
   as where to deliver. Routes are content, and `npm run caves:map` draws them.
+- Rock is three tiles thick or it is floor: `withoutSpikes` (`cave.ts`) takes off the prongs and loose rocks left between
+  the pieces a cave is carved from, which stopped the machine dead in the open. A pillar or a row meant to be thin is a
+  `rock: true` rect in the spec, at least two tiles each way, with room for the machine between it and the wall: a gap
+  narrower than the machine with room on both sides of it is a trap. `test/spikes.test.ts`.
 - Heaps are laid asleep, not dropped: `layPile` (`src/pile.ts`) stands each coin in the hollow of three below, up to
   `PILE_LAYERS` deep, so nothing hangs. The physics never wakes a body for losing what it lay on, so `src/footing.ts`
   does, and what moves one by hand wakes what lay against it (the fuzzer's `hanging` rule).

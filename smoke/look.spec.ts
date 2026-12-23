@@ -261,17 +261,18 @@ async function yard(page: Page): Promise<[number, number]> {
 }
 
 /**
- * Where the rock comes nearest a cave's furthest heap, and the way there from it: found on the cave as built, so that
- * a picture of the foot of a wall is aimed at the wall however big the pile before it.
+ * Where the rock comes nearest a cave's furthest heap, or the one asked for, and the way there from it: found on the cave
+ * as built, so that a picture of the foot of a wall is aimed at the wall however big the pile before it.
  */
-function footOfRock(id: string) {
+function footOfRock(id: string, which?: number) {
   const spec = RUN.find((c) => c.id === id)!;
   const cave = buildCave(spec);
   const { cols, rows, originX, originY } = cave.grid;
   const hole = spec.holes[0];
-  const heap = spec.heaps.reduce((f, p) =>
+  const furthest = spec.heaps.reduce((f, p) =>
     Math.hypot(p.x - hole.x, p.y - hole.y) > Math.hypot(f.x - hole.x, f.y - hole.y) ? p : f,
   );
+  const heap = which === undefined ? furthest : spec.heaps[which];
   const rock = (x: number, y: number) => {
     const tx = Math.floor((x - originX) / TILE),
       ty = Math.floor((y - originY) / TILE);
@@ -659,19 +660,20 @@ test.describe('what it looks like', () => {
   });
 
   // the foot of the rock, up close, in every cave: where the floor meets the wall, and what lies there
-  for (const [name, id] of [
+  for (const [name, id, heap] of [
     ['hollow', 'hollow'],
     ['jungle', 'south-gallery'],
     ['ice', 'north-vault'],
     ['lava', 'east-gallery'],
     ['future', 'west-gallery'],
-    ['fungal', 'warrens'],
+    // by the first of its heaps, where the caps stand: the wall by the furthest is bare
+    ['fungal', 'warrens', 0],
     ['geode', 'deep'],
-  ] as const) {
+  ] as [name: string, id: string, heap?: number][]) {
     test(`the foot of the rock in the ${name}`, async ({ page }) => {
       const problems = watch(page);
       await begin(page, inCave(id));
-      const wall = footOfRock(id);
+      const wall = footOfRock(id, heap);
       await page.evaluate(({ x, y, yaw }) => {
         const api = window.pushminer!;
         api.step(60);

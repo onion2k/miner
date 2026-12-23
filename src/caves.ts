@@ -208,8 +208,8 @@ function shortCut(
 
 const hollow = (() => {
   const p = plan(60, 40, 30, 20);
-  // one with a clear run at the hole, one with a rock in its mouth to go round, and one at the head of the brook, which
-  // takes what is pushed into it
+  // one with a clear run at the hole, one a longer push from the north, and one across the brook, which takes what is
+  // pushed into it
   const west: Heap = { ...p.pt(-18, 13.5), coins: 1350, gems: [[1, 18]] },
     north: Heap = { ...p.pt(18, 29), coins: 1300, gems: [[1, 16]] },
     south: Heap = { ...p.pt(23, -27), coins: 1350, gems: [[1, 16]] };
@@ -227,7 +227,6 @@ const hollow = (() => {
       p.ellipse(6.3, -7.3, 5.2, 4.8, 4.4),
       p.ellipse(-6, -5.5, 4, 3.2, 3.1),
       p.ellipse(6, 1, 4, 3, 1.1),
-      p.rect(2, 4, 3, 4, true),
       // the mouth of the way out, as wide as the way itself
       p.rect(7, -2, 10, 1),
     ],
@@ -246,6 +245,8 @@ const hollow = (() => {
     secrets: [],
     walls: [],
     stashes: [],
+    // nearer together than the usual, since there is little rock in the middle for lamps to stand against
+    floorLampSpacing: 16,
     barrels: [behind(west, p.hole), behind(north, p.hole), behind(south, p.hole)],
     geodes: {
       count: 1,
@@ -319,11 +320,13 @@ const southGallery = (() => {
       p.rect(-11, -5, -6, -3, true),
       p.rect(5, -3, 12, 4),
       p.ellipse(18.5, 2, 10, 9.5, 5.2),
-      // a stand of pillars about the east pile
+      // the wall set back behind the first of the pillars, so that there is room to go round it
+      p.ellipse(12, 7.8, 3.4, 2.6, 1.9),
+      // a stand of pillars about the east pile, each with room for the machine between it and the wall
       p.rect(13, 6, 14, 7, true),
       p.rect(21, 6, 22, 7, true),
       p.rect(14, -5, 15, -4, true),
-      p.rect(22, -4, 23, -3, true),
+      p.rect(21, -3, 22, -2, true),
       // the mouth of the way out, as wide as the way itself
       p.rect(17, 8, 22, 11),
     ],
@@ -698,6 +701,8 @@ const warrens = (() => {
         4,
         4.4,
       ),
+      // a nook at the top of the fourth cavern, filled in: its mouth was narrower than the machine
+      p.rect(43, 8, 44, 10, true),
     ],
     holes: [hole, farHole],
     heaps: [west, middle, east],

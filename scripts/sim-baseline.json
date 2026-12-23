@@ -1,9 +1,9 @@
 {
   "south": {
-    "banked": 627.5,
-    "lost": 1.25,
-    "touching": 3,
-    "held": 1.037,
+    "banked": 614.625,
+    "lost": 1.5,
+    "touching": 5.375,
+    "held": 0.78,
     "delivered": 0,
     "beside": 0,
     "heldUp": 0,
@@ -11,32 +11,32 @@
     "holeShare": 0
   },
   "north": {
-    "banked": 2262,
-    "lost": 1.25,
-    "touching": 6.875,
-    "held": 1.542,
+    "banked": 2258.25,
+    "lost": 1,
+    "touching": 6.375,
+    "held": 1.665,
     "delivered": 0,
     "beside": 0,
     "heldUp": 0,
     "barsOut": 0,
-    "holeShare": 0.296
+    "holeShare": 0.295
   },
   "north, two holes, two drones": {
-    "banked": 1684.875,
-    "lost": 0.75,
+    "banked": 1667.375,
+    "lost": 0.875,
     "touching": 2.5,
-    "held": 0.638,
+    "held": 0.774,
     "delivered": 0,
     "beside": 0,
     "heldUp": 0,
     "barsOut": 0,
-    "holeShare": 0.277
+    "holeShare": 0.26
   },
   "east with belt": {
-    "banked": 3010.875,
-    "lost": 1.875,
-    "touching": 4.125,
-    "held": 0.836,
+    "banked": 2993,
+    "lost": 2.25,
+    "touching": 0.625,
+    "held": 0.501,
     "delivered": 0,
     "beside": 0,
     "heldUp": 0,
@@ -55,26 +55,26 @@
     "holeShare": 0
   },
   "south, player hauling": {
-    "banked": 625.5,
-    "lost": 0.5,
-    "touching": 15.25,
-    "held": 3.518,
-    "delivered": 40.313,
-    "beside": 1.03,
-    "heldUp": 0.014,
+    "banked": 663.25,
+    "lost": 1.25,
+    "touching": 9.125,
+    "held": 2.294,
+    "delivered": 40.625,
+    "beside": 1.278,
+    "heldUp": 0.011,
     "barsOut": 0,
     "holeShare": 0
   },
   "north, player hauling": {
-    "banked": 2391.5,
-    "lost": 0.75,
-    "touching": 7.25,
-    "held": 1.186,
+    "banked": 2226.5,
+    "lost": 1.125,
+    "touching": 16.75,
+    "held": 2.342,
     "delivered": 68,
-    "beside": 1.342,
-    "heldUp": 0.059,
+    "beside": 1.39,
+    "heldUp": 0.111,
     "barsOut": 0,
-    "holeShare": 0.308
+    "holeShare": 0.294
   },
   "west, player hauling": {
     "banked": 815.125,
@@ -88,14 +88,14 @@
     "holeShare": 0
   },
   "north, chamber open": {
-    "banked": 2238.375,
-    "lost": 1.25,
-    "touching": 1.125,
-    "held": 0.872,
+    "banked": 2300.875,
+    "lost": 1.125,
+    "touching": 2.25,
+    "held": 0.515,
     "delivered": 0,
     "beside": 0,
     "heldUp": 0,
     "barsOut": 0.375,
-    "holeShare": 0.407
+    "holeShare": 0.383
   }
 }

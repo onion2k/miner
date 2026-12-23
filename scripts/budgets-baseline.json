@@ -6,7 +6,7 @@
       "build": 0.009762
     },
     "south-gallery": {
-      "vertices": 176556,
+      "vertices": 177996,
       "terrain": 1.290383,
       "build": 0.025337
     },
@@ -21,7 +21,7 @@
       "build": 0.020434
     },
     "warrens": {
-      "vertices": 330954,
+      "vertices": 328884,
       "terrain": 2.563417,
       "build": 0.063012
     },

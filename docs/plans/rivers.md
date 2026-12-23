@@ -77,11 +77,16 @@ Each part leaves the game working. While building, run only that part's tests an
       _Proved by:_ criteria 3, 4 and 6 on a test river with bends.
 - [x] **4. The picture:** bed, banks, foam, the pour over the rim, and the floor beside it.
       _Proved by:_ new cases in `test/currents.test.ts` and `test/ground.test.ts`.
-- [ ] **5. The Hollow and the East Gallery. Stops for your eye.** I send before-and-after pictures and the pacing figures.
+- [x] **5. The Hollow and the East Gallery. Stops for your eye.** I send before-and-after pictures and the pacing figures.
       _Found:_ `balance:check` passes. The East Gallery, which no gate plays, went from 13.0 to 10.4 minutes for the thorough player over 12 seeds (about a fifth), and from 11.9 to 11.1 for the rusher over 6: the old lava cut across the top lane and the new line keeps to the outer wall. `sim:check` has no currents in it, before or now, so its "unchanged" says nothing about rivers.
-- [ ] **6. The other seven rivers,** with `LAYOUT` raised to 3 and a new save, `test/saves/19-…json`.
+- [x] **6. The other seven rivers,** with `LAYOUT` raised to 3 and a new save, `test/saves/19-…json`.
       _Proved by:_ criteria 1, 2, 5 and 10, and `test/slow/currents.test.ts`.
 - [ ] **7. The full pass:** everything under Verification, then the pictures, README and CLAUDE.md.
+      _Found:_ asked for during the build, and done with it, since both redraw the caves and one restart of a saved cave is better than two: the prongs and loose rocks that stopped the machine dead are taken off (`withoutSpikes`), and three gaps narrower than the machine are opened or filled, two in the South Gallery and one in the Warrens. In the Hollow, runs stopped dead by such rock went from 29 of 1,088 to 2 of 1,376. The rusher clears it in 6.9 minutes where it took 8.8 (42 seeds); both ways of playing hold within `balance:check`.
+      _Found:_ `sim:check` has three figures over (the North Vault's hauling player, two, and the South's `touching`). On 16 other seeds none is worse, so it is chance on eight. The terrain's size, held exactly, moved in the South Gallery (+0.8%) and the Warrens (-0.6%). Both baselines were written again on the user's word, the terrain's by its two sizes alone, so that no build time was recorded on a busy machine.
+      _Found:_ a coin wedged between the rock and a gem could be left in the air when the gem rolled off (2 of 42 half-hour games, before this work too). `footing.ts` now looks again at what a body has held up since. The rule that finds such coins knew nothing of a parked machine's roof, and does now.
+      _Found:_ on this Mac the seven river views cost what they did, within 0.1 ms (2.5 to 4.6 ms), the heaviest view of any cave is 6.4 ms, and the slowest swap of any cave 271 ms. The pictures were written again: 54 of the 59 changed, and every changed one was looked at.
+      _Left:_ the renderer's `test:gpu` has not had one clean run from end to end, nor `perf:gpu` a pass: another program had the GPU all evening, and macOS reset it mid-test. Each test that failed has passed by itself, and v0.55.0 misses its own speed baseline on the same machine. Drawn in turn in one page, old and new cost the same (the paired median within 2.5% in seven scenes). Both are to be run on a quiet machine before v0.56.0 is tagged.
 
 ## How each part is built
 
