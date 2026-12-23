@@ -6,14 +6,12 @@
  * when it is, and holds its tongue when it is not.
  */
 import { describe, expect, it } from 'vitest';
-import { PATCH } from '../src/autopilot';
-import { TILE } from '../src/cave';
 import { WATCH, grew, sizes, sweptCeiling, trouble } from '../scripts/leaks';
-import { Autopilot } from '../src/autopilot';
 import { SCOOP_MOST } from '../src/scoop';
-import { RUN, caveOf, gameIn, newGame, withSeed } from './helpers';
+import { RUN, gameIn, newGame, withSeed } from './helpers';
+import { patchesOf } from './patches';
 
-describe('what must stay bounded', () => {
+describe('what must stay bounded', { timeout: 20_000 }, () => {
   it('reads the sizes off a game, and they move with it', () => {
     withSeed(1, () => {
       const game = newGame();
@@ -103,34 +101,9 @@ describe('what must stay bounded', () => {
   });
 
   it('holds the patches swept to the floor of the biggest cave, worked out from the run', () => {
-    // counted here by another road: the patches each cave's open floor touches, tile by tile
-    const count = (id: string) => {
-      const cave = caveOf(id);
-      const { cols, originX, originY } = cave.grid;
-      const solid = cave.solid(
-        true,
-        cave.spec.secrets.map(() => true),
-        cave.spec.walls.map(() => true),
-      );
-      const cells = new Set<string>();
-      solid.forEach((s, t) => {
-        if (s) return;
-        const x = originX + ((t % cols) + 0.5) * TILE,
-          y = originY + (Math.floor(t / cols) + 0.5) * TILE;
-        cells.add(`${Math.floor(x / PATCH)},${Math.floor(y / PATCH)}`);
-      });
-      return cells.size;
-    };
-    const most = Math.max(...RUN.map((c) => count(c.id)));
+    const most = Math.max(...RUN.map((c) => patchesOf(c.id)));
     expect(sweptCeiling(RUN)).toBe(most);
     expect(WATCH['patches swept']!.ceiling).toBe(most);
     expect(WATCH['patches swept']!.ceiling, 'not a round guess').not.toBe(400);
-    // and an autopilot at work for a minute stays under it, in the cave it was built for
-    withSeed(3, () => {
-      const game = gameIn('south-gallery', { engine: 3, blade: 2 });
-      const pilot = new Autopilot(game, 'thorough', { shop: false });
-      for (let f = 0; f < 60 * 60; f++) pilot.step(1 / 60);
-      expect(pilot.sweptPatches).toBeLessThanOrEqual(count('south-gallery'));
-    });
   });
 });

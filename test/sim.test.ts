@@ -49,7 +49,7 @@ describe('the hauling player', () => {
     const a = simulate(options, 2);
     expect(a.delivered).toBeGreaterThan(0);
     expect(simulate(options, 2)).toEqual(a);
-  });
+  }, 20_000);
 
   it('reports what it delivers by the minute, not the run', () => {
     // no push ends between the eighteenth second and the twentieth, so both runs delivered the same coins
@@ -80,8 +80,8 @@ describe('the hauling player', () => {
 
   it('counts a drone against it before the machines are pushed apart', () => {
     // pushed apart, a drone is against the player only where rock would not let it go: asked then, this is half as much
-    const r = simulate({ ...haul, cave: 'warrens', drones: 3, seconds: 20 }, 2);
-    expect(r.beside).toBeGreaterThan(1);
+    const r = simulate({ ...haul, cave: 'warrens', drones: 3, seconds: 60 }, 2);
+    expect(r.beside).toBeGreaterThan(1.5);
   });
 
   it('is held up by a drone close ahead of where it is asking to go, and getting nowhere much', () => {

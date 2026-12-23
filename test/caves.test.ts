@@ -6,7 +6,7 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { buildCave, gridOf, nearestHole, tileCentre, OPEN, ROCK, TILE, type CaveSpec } from '../src/cave';
+import { buildCave, gridOf, nearestHole, tileCentre, OPEN, ROCK, TILE, type CaveSpec, type Cutting } from '../src/cave';
 import { RUN } from '../src/caves';
 import { Economy, memoryStore } from '../src/economy';
 import { Game } from '../src/game';
@@ -15,8 +15,10 @@ import { Nav } from '../src/nav';
 import { BAR } from '../src/physics';
 import { Bot, type Traffic } from '../src/tools';
 import { floorHeight, buildTerrain } from '../src/terrain';
+import { pileReach } from '../src/pile';
 import { HAUL_LIMIT, haulField } from '../scripts/hauls';
 import { caveOf, gameIn, withSeed } from './helpers';
+import { fits } from './width';
 
 const DT = 1 / 60;
 const still = { throttle: 0, steer: 0 };
@@ -43,7 +45,7 @@ const TWO_HOLES: CaveSpec = {
   secrets: [],
   walls: [],
   stashes: [],
-  barrels: 0,
+  barrels: [],
 };
 
 const cave = buildCave(TWO_HOLES);
@@ -268,6 +270,32 @@ describe('several holes and belts in a cave', () => {
   });
 });
 
+describe('the way is wide enough to drive', () => {
+  /** A little wider than the widest blade the machine starts with, and the hull behind it with room to steer. */
+  const WIDE = 9.8;
+  /** A point in the middle of a cutting, two tiles short of its outer end. */
+  const inCuttingOf = (id: string, { tiles: [x0, y0, x1, y1], out: [ox, oy] }: Cutting): [number, number] =>
+    tileCentre(
+      caveOf(id).grid,
+      ox < 0 ? x0 + 2 : ox > 0 ? x1 - 2 : (x0 + x1) / 2,
+      oy < 0 ? y0 + 2 : oy > 0 ? y1 - 2 : (y0 + y1) / 2,
+    );
+
+  for (const spec of RUN) {
+    it(`lets the machine from ${spec.id}’s way in to every pile and, once open, out by its way out, walls standing`, () => {
+      const cave = caveOf(spec.id);
+      const solid = cave.solid(true);
+      const from = inCuttingOf(spec.id, spec.entry);
+      const shut: string[] = [];
+      spec.heaps.forEach((h, k) => {
+        if (!fits(cave, solid, from, [h.x, h.y], WIDE)) shut.push(`pile ${k}`);
+      });
+      if (spec.exit && !fits(cave, solid, from, inCuttingOf(spec.id, spec.exit), WIDE)) shut.push('the way out');
+      expect(shut, `${spec.id}: no way ${WIDE} across from the way in`).toEqual([]);
+    });
+  }
+});
+
 describe('the structure', () => {
   const sources = readdirSync('src')
     .filter((f) => f.endsWith('.ts'))
@@ -286,9 +314,6 @@ describe('the structure', () => {
 });
 
 // ---- the caves of the run, each held to its sketch ----
-
-/** The heap's own size, for whether it stands clear of rock: how far its coins spread. */
-const heapReach = (coins: number) => Math.sqrt(coins) * 0.36 + 1.5;
 
 /** The tiles a point is over, given the cave's grid. */
 function tileOfPoint(cave: ReturnType<typeof buildCave>, x: number, y: number): number {
@@ -404,7 +429,7 @@ describe.each(RUN.map((spec) => [spec.id, spec] as const))('the cave %s, held to
 
   it('stands no heap, belt, lamp or barrel on rock or in a cutting', () => {
     spec.heaps.forEach((h, k) => {
-      const r = heapReach(h.coins) * 0.6;
+      const r = pileReach(h.coins) * 0.6;
       for (const [dx, dy] of [
         [0, 0],
         [r, 0],
@@ -445,7 +470,57 @@ describe.each(RUN.map((spec) => [spec.id, spec] as const))('the cave %s, held to
       expect(cells[at(b.x, b.y)], `${id} barrel at ${b.x},${b.y}`).toBe(OPEN);
       expect(inCutting(spec, cave, b.x, b.y, 2), `${id} barrel at ${b.x},${b.y} on or beside a cutting`).toBe(false);
     }
-    expect(cave.barrels.length, `${id} barrels stood`).toBe(spec.barrels);
+  });
+
+  it('has a barrel behind every pile, that the dozer can drive to without going through a pile', () => {
+    // a lattice of a unit, open where the machine has room to stand: this far from rock, and off every pile
+    const room = 4;
+    const { originX, originY } = cave.grid;
+    const wide = cols * TILE,
+      high = rows * TILE;
+    const clear = new Uint8Array(wide * high);
+    for (let y = 0; y < high; y++)
+      for (let x = 0; x < wide; x++) {
+        const wx = originX + x + 0.5,
+          wy = originY + y + 0.5;
+        if (spec.heaps.some((h) => Math.hypot(h.x - wx, h.y - wy) < pileReach(h.coins))) continue;
+        let free = true;
+        for (let k = 0; k < 8 && free; k++) {
+          const a = (k * Math.PI) / 4;
+          const t = at(wx + Math.cos(a) * room, wy + Math.sin(a) * room);
+          free = t >= 0 && !open[t];
+        }
+        if (free) clear[y * wide + x] = 1;
+      }
+    const reached = new Uint8Array(wide * high);
+    const t0 = arrivalTile();
+    const stack = [((((t0 / cols) | 0) * TILE + 2) * wide + (t0 % cols) * TILE + 2) | 0];
+    expect(clear[stack[0]], `${id}: the arrival has room`).toBe(1);
+    while (stack.length) {
+      const c = stack.pop()!;
+      if (reached[c] || !clear[c]) continue;
+      reached[c] = 1;
+      stack.push(c - 1, c + 1, c - wide, c + wide);
+    }
+    /** Whether the machine can stand near enough to the point to touch what is there: its hull and the blade ahead of it. */
+    const touched = (p: { x: number; y: number }) => {
+      const px = Math.floor(p.x - originX),
+        py = Math.floor(p.y - originY);
+      for (let y = py - 6; y <= py + 6; y++)
+        for (let x = px - 6; x <= px + 6; x++) if (Math.hypot(x - px, y - py) < 6 && reached[y * wide + x]) return true;
+      return false;
+    };
+    for (const b of spec.barrels)
+      expect(touched(b), `${id}: the barrel at ${b.x.toFixed(0)},${b.y.toFixed(0)} can be driven to`).toBe(true);
+    spec.heaps.forEach((h, k) => {
+      const hole = nearestHole(spec.holes, h.x, h.y);
+      const len = Math.hypot(h.x - hole.x, h.y - hole.y);
+      const stands = spec.barrels.some((b) => {
+        const past = ((b.x - h.x) * (h.x - hole.x) + (b.y - h.y) * (h.y - hole.y)) / len;
+        return past > 0 && Math.hypot(b.x - h.x, b.y - h.y) < pileReach(h.coins) + 4;
+      });
+      expect(stands, `${id}: heap ${k} has a barrel on the far side of it from its hole`).toBe(true);
+    });
   });
 
   it('has a hole on floor, a vein and cracks on floor, and a place for each drone on floor out of the way in', () => {

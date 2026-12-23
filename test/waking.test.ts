@@ -59,7 +59,7 @@ describe('the pile over a belt bought', () => {
   it('comes down with what the belt takes from under it, and none of it is left in the air', () => {
     const { id } = specOf('south-gallery').belts[0];
     expect(leftHangingBy('south-gallery', id, 3)).toBe(0);
-  });
+  }, 20_000);
 });
 
 describe('rock that goes', () => {

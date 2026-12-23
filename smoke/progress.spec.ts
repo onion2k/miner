@@ -14,9 +14,11 @@
  * After every stage the game's invariants are checked, and at the end the
  * page must have logged no errors.
  */
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { ARRIVAL_DARK, buildCave } from '../src/cave';
+import { ARRIVAL_DARK, TILE, buildCave } from '../src/cave';
 import { RUN } from '../src/caves';
+import { pileReach } from '../src/pile';
 import type { Row } from '../src/ledger';
 import { runwayLights } from '../src/runway';
 import { cardSays, ledgerSays, measuring, ready, screen, start, steerTo, swapped, watch } from './pushminer';
@@ -37,21 +39,26 @@ async function play(page: Page, frames: number, stage: string) {
 }
 
 /**
- * The dozer put down at (x, y) facing north, and `n` coins laid in a block over its bucket's floor, from
+ * The dozer put down at (x, y) facing east, and `n` coins laid in a block over its bucket's floor, from
  * what the cave has: the same every run, since the scene is seeded.
  */
 async function layInMouth(page: Page, x: number, y: number, n: number) {
   await page.evaluate(
     ([x, y, n]) => {
       const api = window.pushminer!;
-      api.teleport(x, y, Math.PI / 2);
+      api.teleport(x, y, 0);
+      // whatever lies where the bucket is to go, gems too, is put aside first, so that it holds what is laid and nothing else
+      api
+        .bodies()
+        .filter((c) => !c.carried && c.x > x && c.x < x + 14 && Math.abs(c.y - y) < 8)
+        .forEach((c, k) => api.place(c.slot, x + 4 + (k % 8), y - 14, 1 + Math.floor(k / 8)));
       // the coins that are lying furthest from where the dozer is, so none is already in the mouth
       const coins = api
         .bodies('coin')
         .filter((b) => !b.carried)
         .sort((a, b) => Math.hypot(b.x - x, b.y - y) - Math.hypot(a.x - x, a.y - y))
         .slice(0, n);
-      coins.forEach((c, k) => api.place(c.slot, x - 1.35 + (k % 4) * 0.9, y + 5.4 + Math.floor(k / 4) * 0.9, 0.6));
+      coins.forEach((c, k) => api.place(c.slot, x + 5.4 + Math.floor(k / 4) * 0.9, y - 1.35 + (k % 4) * 0.9, 0.6));
       api.step(2);
     },
     [x, y, n] as const,
@@ -116,7 +123,15 @@ test('the run: lamps, barrels, a drone, the horn, the way out, the swap, a chamb
   expect(await page.evaluate(() => window.pushminer!.state().barrels.count), 'barrel gone off').toBe(barrelsBefore - 1);
   expect((await page.evaluate(() => window.pushminer!.events())).some((e) => e.startsWith('blast'))).toBe(true);
 
-  // the other barrels pushed down the hole, one lit and one not: gone, and nothing banked for them
+  // the other barrels pushed down the hole, one lit and one not: gone, and nothing banked for them. The blast before
+  // was thrown at the hole, so the coins it sent are let go in first
+  let still = -1;
+  for (let f = 0; f < 60 * 30; f += 120) {
+    await play(page, 120, 'the blast’s coins going in');
+    const bank = await page.evaluate(() => window.pushminer!.state().bank);
+    if (bank === still) break;
+    still = bank;
+  }
   const bankBefore = await page.evaluate(() => window.pushminer!.state().bank);
   await page.evaluate(() => {
     const p = window.pushminer!;
@@ -134,7 +149,7 @@ test('the run: lamps, barrels, a drone, the horn, the way out, the swap, a chamb
 
   // the Spiderdozer, bought and stood on: it walks, the game is none the wiser, and it can be swapped back
   await page.evaluate(() => {
-    window.pushminer!.deposit(1000);
+    window.pushminer!.deposit(5000);
     window.pushminer!.buy('body:spider');
   });
   expect(await page.evaluate(() => window.pushminer!.state().body), 'standing on legs').toBe('spider');
@@ -225,7 +240,7 @@ test('the run: lamps, barrels, a drone, the horn, the way out, the swap, a chamb
   });
   const said = async (what: string) =>
     (await page.evaluate(() => window.pushminer!.events())).filter((e) => e.startsWith(what));
-  await layInMouth(page, content.hole.x, content.hole.y - 24, 8);
+  await layInMouth(page, content.hole.x - 24, content.hole.y - 4, 8);
   await said('');
   await page.keyboard.press('Space');
   await play(page, 2, 'the bucket going up');
@@ -264,7 +279,7 @@ test('the run: lamps, barrels, a drone, the horn, the way out, the swap, a chamb
       .filter((b) => !b.carried)
       .sort((a, b) => Math.hypot(b.x - d.x, b.y - d.y) - Math.hypot(a.x - d.x, a.y - d.y))
       .slice(0, 4);
-    coins.forEach((c, k) => api.place(c.slot, d.x + (k - 1.5) * 0.9, d.y + 10, 0.6));
+    coins.forEach((c, k) => api.place(c.slot, d.x + 10, d.y + (k - 1.5) * 0.9, 0.6));
     return coins.map((c) => c.slot);
   });
   await page.evaluate(() => window.pushminer!.drive(1, 0));
@@ -478,9 +493,10 @@ test('the run: lamps, barrels, a drone, the horn, the way out, the swap, a chamb
   await page.keyboard.press('b');
   await page.evaluate(() => window.pushminer!.step(1));
   const ledgerNow = await page.evaluate(() => window.pushminer!.state().ledger);
-  expect(ledgerNow.line).toBe(`brought out ${figure(hollow.taken + ledgerNow.now.taken)} of 68,850`);
+  // what the mine holds is the game's to add up; the line says what has been brought out of it
+  expect(ledgerNow.line).toMatch(new RegExp(`^brought out ${figure(hollow.taken + ledgerNow.now.taken)} of [\\d,]+$`));
   const foot = (await page.locator('#shopProgress').textContent())!;
-  expect(foot, 'the progress line, then the run’s').toMatch(/^South Gallery: .+ · brought out [\d,]+ of 68,850$/);
+  expect(foot, 'the progress line, then the run’s').toMatch(/^South Gallery: .+ · brought out [\d,]+ of [\d,]+$/);
   expect(foot.endsWith(ledgerNow.line), 'and the run’s is the ledger’s').toBe(true);
   // the ledger's button opens the panel, beside the workshop, and its rows are read as words
   await expect(page.locator('#ledger')).toBeHidden();
@@ -537,11 +553,16 @@ test('the run: lamps, barrels, a drone, the horn, the way out, the swap, a chamb
   expect(await page.evaluate(() => window.pushminer!.hitWall(0, 1)), 'the wall hurt').toBeLessThan(1);
   // The scoop is still fitted, from where it was bought, and a bucket only dents brick: rammed flat out, the wall takes
   // nothing more, the machine says so, and the note says what to do. The blade fitted from the workshop's row, the same
-  // run at it brings the wall down. The wall runs along y = -40 from x = 52 to 64, and is run at from the south.
+  // run at it brings the wall down. It bricks up a passage that runs east and west, and is run at from its west side.
+  const bricks = south.walls[0].tiles;
+  const face = {
+    x: Math.min(...bricks.map((t) => t.x)),
+    y: bricks.reduce((n, t) => n + t.y, 0) / bricks.length,
+  };
   const ram = async (what: string) => {
-    await page.evaluate(() => window.pushminer!.teleport(60, -54, Math.PI / 2));
+    await page.evaluate(([x, y]) => window.pushminer!.teleport(x - 14, y, 0), [face.x, face.y]);
     await page.evaluate(() => window.pushminer!.drive(1, 0));
-    await play(page, 90, what);
+    await play(page, 180, what);
     await page.evaluate(() => window.pushminer!.release());
   };
   const damage = () => page.evaluate(() => window.pushminer!.state().wallDamage[0]);
@@ -690,29 +711,33 @@ test('the Hollow’s toll, from a fresh save: half of each coin fills it, the ba
     for (let left = n; left > 0; left -= 400) await send(Math.min(400, left));
   };
   const fresh = await read();
-  expect(fresh.toll, 'owed in full to begin with').toEqual({ paid: 0, of: 1000 });
-  expect((await screen(page)).progress, 'the line says what is owed').toBe('The Hollow: toll 0 of 1,000');
+  // four tenths of the Hollow's 4,000 coins and 50 rubies, to the nearest hundred
+  const due = 1800;
+  const figure = (n: number) => n.toLocaleString('en-US');
+  expect(fresh.toll, 'owed in full to begin with').toEqual({ paid: 0, of: due });
+  expect((await screen(page)).progress, 'the line says what is owed').toBe(`The Hollow: toll 0 of ${figure(due)}`);
 
   await bank(640);
   const part = await read();
-  expect(part.toll, 'half of each coin went to the toll').toEqual({ paid: 320, of: 1000 });
+  expect(part.toll, 'half of each coin went to the toll').toEqual({ paid: 320, of: due });
   expect(part.bank, 'and half is the bank’s').toBe(320);
   expect(part.banked, 'every coin banked').toBe(640);
   expect(part.open).toBe(false);
-  expect((await screen(page)).progress, 'the line fills').toBe('The Hollow: toll 320 of 1,000');
+  expect((await screen(page)).progress, 'the line fills').toBe(`The Hollow: toll 320 of ${figure(due)}`);
   expect(await page.evaluate(() => window.pushminer!.invariants())).toEqual([]);
 
-  await bank(1358);
+  // all but two coins of what pays it
+  await bank(2 * (due - 1) - 640);
   const nearly = await read();
-  expect([nearly.toll.paid, nearly.bank, nearly.open], 'of 1,998, half and half').toEqual([999, 999, false]);
-  expect((await screen(page)).progress).toBe('The Hollow: toll 999 of 1,000');
+  expect([nearly.toll.paid, nearly.bank, nearly.open], 'half and half').toEqual([due - 1, due - 1, false]);
+  expect((await screen(page)).progress).toBe(`The Hollow: toll ${figure(due - 1)} of ${figure(due)}`);
   await page.evaluate(() => window.pushminer!.events());
 
   // the coin that pays it opens the way out, and the page says so
   await send(1);
   const paid = await read();
-  expect(paid.toll, 'paid').toEqual({ paid: 1000, of: 1000 });
-  expect(paid.bank, 'and the bank has had its half').toBe(999);
+  expect(paid.toll, 'paid').toEqual({ paid: due, of: due });
+  expect(paid.bank, 'and the bank has had its half').toBe(due - 1);
   expect(paid.open, 'the way out is open').toBe(true);
   const heard = await page.evaluate(() => window.pushminer!.events());
   expect(
@@ -727,7 +752,7 @@ test('the Hollow’s toll, from a fresh save: half of each coin fills it, the ba
   // and the next coin is the player’s
   await send(1);
   const after = await read();
-  expect([after.toll.paid, after.bank, after.banked], 'of 2,000, a thousand each').toEqual([1000, 1000, 2000]);
+  expect([after.toll.paid, after.bank, after.banked], 'half each').toEqual([due, due, 2 * due]);
   expect(await page.evaluate(() => window.pushminer!.invariants())).toEqual([]);
   expect(problems).toEqual([]);
 });
@@ -762,9 +787,10 @@ test('the North Vault’s two holes each bank what goes down them', async ({ pag
   expect(problems).toEqual([]);
 });
 
-test('the Warrens, reached by a save, has two holes that each bank, no belt, and a West Gallery after it', async ({
+test('the Warrens, reached by a save, has two holes that each bank, a belt that carries its first pile in, and a West Gallery after it', async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   const problems = watch(page);
   await start(page, { seed: 1, paused: true, save: { cave: 'warrens' } });
   await page.evaluate(() => {
@@ -774,7 +800,10 @@ test('the Warrens, reached by a save, has two holes that each bank, no belt, and
   const content = await page.evaluate(() => window.pushminer!.content());
   expect(content.id).toBe('warrens');
   expect(content.holes, 'two holes in the Warrens').toHaveLength(2);
-  expect(content.belts, 'no belt to buy in the Warrens').toEqual([]);
+  expect(
+    content.belts.map((b) => b.id),
+    'a belt to buy in the Warrens',
+  ).toEqual(['warrens-belt']);
   expect(content.exit, 'a way out, to the West Gallery').not.toBeNull();
   for (const [k, hole] of content.holes.entries()) {
     const before = await page.evaluate(() => window.pushminer!.state().bank);
@@ -791,6 +820,21 @@ test('the Warrens, reached by a save, has two holes that each bank, no belt, and
     expect(await page.evaluate(() => window.pushminer!.state().bank), `banked down hole ${k}`).toBe(before + 1);
     expect(slot).toBeGreaterThanOrEqual(0);
   }
+  // the belt, bought by its row and left alone: it runs down the shaft through the first pile, and banks half of it
+  await page.evaluate(() => window.pushminer!.deposit(5000));
+  await page.keyboard.press('b');
+  await page.evaluate(() => window.pushminer!.step(1));
+  await page.locator('#shop button[data-id="belt:warrens-belt"]').click();
+  await page.keyboard.press('b');
+  await page.evaluate(() => window.pushminer!.step(1));
+  expect(await page.evaluate(() => window.pushminer!.state().belts)).toEqual(['warrens-belt']);
+  const [pile] = content.heaps;
+  const beforeBelt = await page.evaluate(() => window.pushminer!.state().banked);
+  await play(page, 60 * 60, 'the belt running for a minute');
+  expect(
+    (await page.evaluate(() => window.pushminer!.state().banked)) - beforeBelt,
+    'at least half of its pile banked by the belt alone',
+  ).toBeGreaterThanOrEqual(pile.coins / 2);
   // out through the way out, and into the West Gallery
   await page.evaluate(() => window.pushminer!.openExit());
   const { beyond, out } = content.exit!;
@@ -1032,7 +1076,7 @@ test('a coin on a current to a drain is lost, in the South Gallery: the bank as 
   expect(content.holes, 'one hole, as it was').toHaveLength(1);
   // the machine beside the drain, so that the map has both in its window
   const { drains } = content;
-  await page.evaluate(([x, y]) => window.pushminer!.teleport(x - 12, y, 0), [drains[0].x, drains[0].y]);
+  await page.evaluate(([x, y]) => window.pushminer!.teleport(x + 12, y, Math.PI), [drains[0].x, drains[0].y]);
   const before = await page.evaluate(() => window.pushminer!.state());
   await coinOnCurrent(page, 0, 2);
   await page.evaluate(() => window.pushminer!.events());
@@ -1253,7 +1297,11 @@ test.describe('the toll on a phone', () => {
     await page.locator('#shopButton').tap();
     await page.evaluate(() => window.pushminer!.step(2));
     const line = page.locator('#shopProgress');
-    await expect(line, 'the toll, in words').toHaveText('The Hollow: toll 0 of 1,000 · brought out 0 of 68,850');
+    const { toll, ledger } = await page.evaluate(() => window.pushminer!.state());
+    expect(ledger.line, 'nothing brought out of the mine').toMatch(/^brought out 0 of [\d,]+$/);
+    await expect(line, 'the toll, in words').toHaveText(
+      `The Hollow: toll 0 of ${toll.of.toLocaleString('en-US')} · ${ledger.line}`,
+    );
     await expect(line).toBeVisible();
     const box = (await line.boundingBox())!;
     expect(box.x, 'on the screen at the left').toBeGreaterThanOrEqual(0);
@@ -1307,7 +1355,10 @@ test.describe('the ledger on a phone', () => {
     expect(foot!.x + foot!.width, 'the foot’s line is not past the right').toBeLessThanOrEqual(400);
     const taken = SIX_ROWS.reduce((n, r) => n + r.taken, 0) + 1900;
     const figure = (n: number) => n.toLocaleString('en-US');
-    await expect(page.locator('#shopProgress')).toContainText(`brought out ${figure(taken)} of 68,850`);
+    // what the mine holds: what each cave left held when it was left, and what the Deep holds now
+    const { held } = await page.evaluate(() => window.pushminer!.state().ledger.now);
+    const mine = SIX_ROWS.reduce((n, r) => n + r.held, held);
+    await expect(page.locator('#shopProgress')).toContainText(`brought out ${figure(taken)} of ${figure(mine)}`);
     await button.tap();
     await page.evaluate(() => window.pushminer!.step(2));
     const says = await ledgerSays(page);
@@ -1327,9 +1378,9 @@ test.describe('the ledger on a phone', () => {
         `${figure(r.taken)} of ${figure(r.held)} · ${figure(r.drained)} drained · ${figure(r.left)} left behind`,
       ),
     );
-    expect(says.rows[6].said, 'the cave being played').toBe('1,900 of 21,800 so far · 60 drained');
+    expect(says.rows[6].said, 'the cave being played').toBe(`1,900 of ${figure(held)} so far · 60 drained`);
     expect(says.rows[0].marks).toEqual(['◆ clean', '◇ every heap', '◆ every find']);
-    expect(says.total).toBe(`The mine: brought out ${figure(taken)} of 68,850`);
+    expect(says.total).toBe(`The mine: brought out ${figure(taken)} of ${figure(mine)}`);
     // every figure is on the screen, and nothing runs off the side
     const fits = await page.evaluate(() => {
       const panel = document.getElementById('ledger')!;
@@ -1434,7 +1485,7 @@ test.describe('the scoop on a phone', () => {
     expect(await reachable(page), 'bucket down: every button is where a finger gets it').toEqual([]);
     const content = await page.evaluate(() => window.pushminer!.content());
     const held = () => page.evaluate(() => window.pushminer!.state().scoop.held);
-    await layInMouth(page, content.hole.x, content.hole.y - 24, 6);
+    await layInMouth(page, content.hole.x - 24, content.hole.y - 4, 6);
     await button.tap();
     await page.evaluate(() => window.pushminer!.step(40));
     expect(await held(), 'tapped: up, with what was in it').toBe(6);
@@ -1459,7 +1510,7 @@ test.describe('the scoop on a phone', () => {
     ]);
     await expect(tip, 'and the bucket came down').toBeHidden();
     // the blade fitted with a load up: it is set down, and both buttons go, the tip's with the scoop's
-    await layInMouth(page, content.hole.x, content.hole.y - 24, 6);
+    await layInMouth(page, content.hole.x - 24, content.hole.y - 4, 6);
     await button.tap();
     await page.evaluate(() => window.pushminer!.step(40));
     await expect(tip, 'up again').toBeVisible();
@@ -1611,5 +1662,144 @@ test('Space after buying the scoop from the workshop works the scoop and does no
   await page.keyboard.press('Space');
   await page.evaluate(() => window.pushminer!.step(2));
   expect(await page.evaluate(() => window.pushminer!.state().scoop.size), 'Space did not press the row again').toBe(1);
+  expect(problems).toEqual([]);
+});
+
+test('a barrel behind a pile, driven into and blown, throws most of the pile toward the hole', async ({ page }) => {
+  const problems = watch(page);
+  await start(page, { seed: 1, paused: true });
+  await page.evaluate(() => {
+    window.pushminer!.pause();
+    window.pushminer!.seed(1);
+  });
+  const { hole, heaps, barrels } = await page.evaluate(() => window.pushminer!.content());
+  const [pile] = heaps,
+    [barrel] = barrels;
+  // the pile as it lies, coin by coin, with how far each is from the hole
+  const far = () =>
+    page.evaluate(
+      ([x, y]) =>
+        window
+          .pushminer!.bodies('coin')
+          .filter((b) => b.source === 0)
+          .map((b) => ({ slot: b.slot, x: b.x, y: b.y, far: Math.hypot(b.x - x, b.y - y) })),
+      [hole.x, hole.y],
+    );
+  const before = (await far()).filter((c) => Math.hypot(c.x - pile.x, c.y - pile.y) < pileReach(pile.coins));
+  expect(before.length, 'most of the pile is within its reach').toBeGreaterThan(pile.coins * 0.8);
+  // from behind the barrel, on the far side of it from the pile, and into it
+  const away = Math.hypot(barrel.x - pile.x, barrel.y - pile.y);
+  const ux = (barrel.x - pile.x) / away,
+    uy = (barrel.y - pile.y) / away;
+  await page.evaluate(
+    ([x, y, yaw]) => {
+      window.pushminer!.teleport(x, y, yaw);
+      window.pushminer!.drive(1, 0);
+    },
+    [barrel.x + ux * 9, barrel.y + uy * 9, Math.atan2(-uy, -ux)],
+  );
+  let lit = false;
+  for (let f = 0; f < 180 && !lit; f += 3) {
+    await play(page, 3, 'driving at the barrel');
+    lit = (await page.evaluate(() => window.pushminer!.state().barrels.lit.length)) > 0;
+  }
+  expect(lit, 'fuse lit').toBe(true);
+  await page.evaluate(() => window.pushminer!.release());
+  await play(page, 60 * 8, 'the blast, and the coins coming down');
+  expect((await page.evaluate(() => window.pushminer!.events())).some((e) => e.startsWith('blast'))).toBe(true);
+  const after = new Map((await far()).map((c) => [c.slot, c.far]));
+  // one that is gone went down the hole, since there is no drain in the Hollow; a coin only jostled is not one thrown
+  const nearer = before.filter((c) => (after.get(c.slot) ?? 0) < c.far - 5).length;
+  expect(nearer / before.length, 'the share of the pile well nearer the hole, or banked').toBeGreaterThan(0.6);
+  expect(problems).toEqual([]);
+});
+
+test('a side room’s wall driven down spills its coins out past it', async ({ page }) => {
+  const problems = watch(page);
+  await start(page, { seed: 1, paused: true, save: { cave: 'south-gallery' } });
+  await page.evaluate(() => {
+    window.pushminer!.pause();
+    window.pushminer!.seed(1);
+  });
+  const { walls } = await page.evaluate(() => window.pushminer!.content());
+  // the Cellar's first wall, run at from its west side, which is out of the room: the passage runs east and west
+  const face = Math.min(...walls[0].tiles.map((t) => t.x)) - TILE / 2;
+  const y = walls[0].tiles.reduce((n, t) => n + t.y, 0) / walls[0].tiles.length;
+  // what came from anywhere but the heaps, before any chamber is open, is what the room holds
+  const room = () =>
+    page.evaluate(() => window.pushminer!.bodies('coin').filter((b) => b.source !== null && b.source > 0));
+  const packed = await room();
+  expect(packed.length, 'the room is packed').toBeGreaterThan(500);
+  expect(packed.filter((c) => c.x < face).length, 'and none of it is out yet').toBe(0);
+  // a run at it, and another, until it falls: the first machine may want more than one
+  let down = false;
+  for (let run = 0; run < 8 && !down; run++) {
+    await page.evaluate(
+      ([x, y]) => {
+        window.pushminer!.teleport(x, y, 0);
+        window.pushminer!.drive(1, 0);
+      },
+      [face - 12, y],
+    );
+    for (let f = 0; f < 90 && !down; f += 2) {
+      await play(page, 2, 'ramming the wall');
+      down = await page.evaluate(() => window.pushminer!.state().walls[0]);
+    }
+    // let go the moment it falls, so that it is the fall that sends them out and not the machine
+    await page.evaluate(() => window.pushminer!.release());
+  }
+  expect(down, 'the wall down').toBe(true);
+  await play(page, 180, 'the room spilling');
+  const out = (await room()).filter((c) => c.x < face).length;
+  expect(out / packed.length, 'the share of the room that came out past the wall').toBeGreaterThanOrEqual(0.1);
+  expect(problems).toEqual([]);
+});
+
+test('the way out of the Hollow is driven out of by the keys, from the open cave into the South Gallery', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const problems = watch(page);
+  await start(page, { seed: 1, paused: true, save: { cave: 'hollow', open: true } });
+  await page.evaluate(() => {
+    window.pushminer!.pause();
+    window.pushminer!.seed(1);
+  });
+  await measuring(page);
+  const { hole, exit } = await page.evaluate(() => window.pushminer!.content());
+  // out on the cave's floor, north of the hole, and not lined up with the way out
+  await page.evaluate(([x, y]) => window.pushminer!.teleport(x, y, 0), [hole.x, hole.y + 14]);
+  await play(page, 2, 'set down in the cave');
+  await steerTo(page, exit!.mouth, (s) => Math.hypot(s.dozer.x - exit!.mouth.x, s.dozer.y - exit!.mouth.y) < 5, {
+    frames: 60 * 20,
+  });
+  await steerTo(page, exit!.beyond, (s) => s.leaving || s.cave !== 'hollow', { frames: 60 * 20 });
+  await swapped(page);
+  expect((await page.evaluate(() => window.pushminer!.state())).cave).toBe('south-gallery');
+  expect(await page.evaluate(() => window.pushminer!.invariants())).toEqual([]);
+  expect(problems).toEqual([]);
+});
+
+test('a save from before the caves were drawn again, part way through one, finds that cave full and everything bought kept', async ({
+  page,
+}) => {
+  const problems = watch(page);
+  const raw = readFileSync(new URL('../test/saves/12-two-belts.json', import.meta.url), 'utf8');
+  const was = JSON.parse(raw) as Record<string, unknown> & { cave: string; left: number[][] };
+  await start(page, { raw, seed: 1, paused: true });
+  await page.evaluate(() => window.pushminer!.pause());
+  const state = await page.evaluate(() => window.pushminer!.state());
+  expect(state.cave).toBe(was.cave);
+  const spec = RUN.find((c) => c.id === was.cave)!;
+  const packed = spec.heaps.reduce((n, h) => n + h.coins, 0);
+  expect(was.left[0][0], 'the save had taken most of its heaps').toBeLessThan(packed / 2);
+  const coins = await page.evaluate(() => window.pushminer!.bodies('coin').filter((b) => b.source === 0).length);
+  expect(coins, 'every heap back, full').toBe(packed);
+  expect(state.bank, 'the bank kept').toBe(was.bank);
+  expect([...state.belts].sort()).toEqual([...(was.belts as string[])].sort());
+  const now = JSON.parse(await page.evaluate(() => window.pushminer!.save())) as Record<string, unknown>;
+  for (const field of ['engine', 'blade', 'drones', 'magnet', 'horn', 'paint', 'paints'])
+    expect(now[field], `${field} kept`).toEqual(was[field]);
+  expect(await page.evaluate(() => window.pushminer!.invariants())).toEqual([]);
   expect(problems).toEqual([]);
 });

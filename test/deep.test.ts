@@ -3,8 +3,7 @@
  * this size is held to the same rules as every other (`caves.test.ts` runs the checker over the whole run,
  * haul limit and all); what is here is what is particular to it, read off its content: what it holds, that it
  * is the last, and that the West Gallery has a way out to it. What is played, which takes seconds a test, is in
- * `slow/deep.test.ts`; and the barrels' spots are held here, since they are the first thing made cheaper if the
- * swap is over its budget and must not move.
+ * `slow/deep.test.ts`; and the barrels' places are held here, since a picture has them where they are.
  */
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
@@ -25,12 +24,11 @@ describe('the Deep', () => {
     expect(newEconomy(saveIn('deep')).isLast()).toBe(true);
   });
 
-  it('is a geode cave of about twice the East Gallery’s area', () => {
+  it('is a geode cave, the biggest there is, of at least twice the East Gallery’s area', () => {
     expect(deep.biome).toBe('geode');
-    const east = specOf('east-gallery');
-    const ratio = (deep.cols * deep.rows) / (east.cols * east.rows);
-    expect(ratio).toBeGreaterThan(1.8);
-    expect(ratio).toBeLessThan(2.2);
+    const area = (id: string) => specOf(id).cols * specOf(id).rows;
+    expect(area('deep') / area('east-gallery')).toBeGreaterThan(1.8);
+    for (const id of IDS.slice(0, -1)) expect(area('deep'), `bigger than ${id}`).toBeGreaterThan(area(id));
   });
 
   it('has three holes and two belts, each belt named for where it runs and priced', () => {
@@ -49,8 +47,8 @@ describe('the Deep', () => {
       ).toBeLessThan(10);
   });
 
-  it('has a side room behind a wall and a hidden chamber, each with diamonds and gold bars in it', () => {
-    expect(deep.walls).toHaveLength(1);
+  it('has a side room behind its walls and a hidden chamber, each with diamonds and gold bars in it', () => {
+    expect(deep.walls, 'one at each end of the room').toHaveLength(2);
     expect(deep.stashes).toHaveLength(1);
     expect(deep.secrets).toHaveLength(1);
     for (const loot of [deep.stashes[0].loot, deep.secrets[0].loot]) {
@@ -94,16 +92,16 @@ describe('the West Gallery’s way out, into the Deep', () => {
   });
 });
 
-describe('the barrels stand where they stood', () => {
-  // `placeBarrels` is the first thing to make cheaper if the swap is over its budget, and it must not move a barrel: a save
-  // keeps where they are, and a picture has them in it
+describe('the barrels stand where they were put', () => {
+  // each barrel is placed by hand, behind a pile or where it is worth driving to: these hold the places of the maps as
+  // they were approved, so that one moved by accident is seen, since a picture has them in it
   const SPOTS: Record<string, string> = {
-    hollow: '86fd3e512fd1c95c',
-    'south-gallery': 'c4257830e52bdb94',
-    'east-gallery': 'abba2f48b0e604f8',
-    'north-vault': '878cefba2d006fa3',
-    warrens: '6c2721e9dbcb1b15',
-    'west-gallery': '8f6ed9d20649f949',
+    hollow: 'ae268d0d7e77d401',
+    'south-gallery': '122d6da1f178c507',
+    'east-gallery': 'f2ad31c4b0e2d7ed',
+    'north-vault': '34275854f468a8d4',
+    warrens: '2f763be9b8fe411b',
+    'west-gallery': '085726d2ced6c6ad',
   };
   for (const [id, hash] of Object.entries(SPOTS)) {
     it(`${id} has the very same barrel spots`, () => {

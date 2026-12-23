@@ -8,18 +8,19 @@ import { caveStock } from '../src/economy';
 import { cardOf, held, heldBy, ledgerOf, runHeld, runLine, type Row } from '../src/ledger';
 import { KIND_VALUE } from '../src/physics';
 import { RUN, gameIn, newEconomy, saveIn, specOf } from './helpers';
+import { figure } from '../src/figure';
 
 describe('what a cave holds (criterion 6)', () => {
-  it('sums to 68,850 over the run: 36,310 in heaps and 32,540 in finds', () => {
+  it('sums to 89,905 over the run: 49,950 in heaps and 39,955 in finds', () => {
     const by = RUN.map(heldBy);
     const sum = (key: 'heaps' | 'chambers' | 'sideRooms' | 'walls' | 'geodes') => by.reduce((n, b) => n + b[key], 0);
-    expect(sum('heaps')).toBe(36_310);
-    expect(sum('chambers')).toBe(10_260);
-    expect(sum('sideRooms')).toBe(14_360);
+    expect(sum('heaps')).toBe(49_950);
+    expect(sum('chambers')).toBe(11_540);
+    expect(sum('sideRooms')).toBe(17_260);
     expect(sum('walls')).toBe(2_755);
-    expect(sum('geodes')).toBe(5_165);
-    expect(RUN.reduce((n, s) => n + held(s), 0)).toBe(68_850);
-    expect(runHeld(RUN)).toBe(68_850);
+    expect(sum('geodes')).toBe(8_400);
+    expect(RUN.reduce((n, s) => n + held(s), 0)).toBe(89_905);
+    expect(runHeld(RUN)).toBe(89_905);
   });
 
   it('is every source of the cave and nothing else: heaps, chambers, side rooms, walls and geodes', () => {
@@ -28,8 +29,8 @@ describe('what a cave holds (criterion 6)', () => {
       expect(b.heaps, `${spec.id} heaps`).toBe(caveStock(spec).value);
       expect(held(spec), spec.id).toBe(b.heaps + b.chambers + b.sideRooms + b.walls + b.geodes);
     }
-    // the South Gallery, worked by hand: 3,020 of heaps, a chamber of 960, a side room of 1,400, 75 in a wall, 2 geodes of 150
-    expect(held(specOf('south-gallery'))).toBe(3020 + 960 + 1400 + 75 + 300);
+    // the South Gallery, worked by hand: 4,940 of heaps, a chamber of 1,200, a side room of 1,800, 75 in a wall, 2 geodes of 300
+    expect(held(specOf('south-gallery'))).toBe(4940 + 1200 + 1800 + 75 + 600);
   });
 });
 
@@ -63,71 +64,59 @@ describe('the run’s line (criterion 3)', () => {
 
   it('is the sum of the stored rows and the cave being played, of all that the mine holds', () => {
     const rows = [rowOfCave('hollow', 2580), rowOfCave('south-gallery', 4310, 120)];
-    const game = gameIn('east-gallery', { ledger: rows, taken: 1900 });
+    // more than the East Gallery's toll, which a save that has paid it has taken at the least
+    const game = gameIn('east-gallery', { ledger: rows, taken: 2500 });
     expect(game.economy.save.ledger).toEqual(rows);
-    expect(runLine(game.economy, game)).toBe('brought out 8,790 of 68,850');
+    expect(runLine(game.economy, game)).toBe(`brought out ${figure(2580 + 4310 + 2500)} of ${figure(runHeld(RUN))}`);
   });
 
   it('moves with what is banked now, and is nought on a new game', () => {
     const game = gameIn('hollow', { toll: 0 });
-    expect(runLine(game.economy, game)).toBe('brought out 0 of 68,850');
+    expect(runLine(game.economy, game)).toBe(`brought out 0 of ${figure(runHeld(RUN))}`);
     game.economy.deposit(1234);
-    expect(runLine(game.economy, game)).toBe('brought out 1,234 of 68,850');
+    expect(runLine(game.economy, game)).toBe(`brought out 1,234 of ${figure(runHeld(RUN))}`);
   });
 
   it('is read by the view with its rows, the cave being played, and the line', () => {
     const rows = [rowOfCave('hollow', 2580), rowOfCave('south-gallery', 4310, 120)];
-    const game = gameIn('east-gallery', { ledger: rows, taken: 1900, drained: 60 });
+    const game = gameIn('east-gallery', { ledger: rows, taken: 2500, drained: 60 });
     const view = ledgerOf(game.economy, game);
     expect(view.rows.map((r) => r.name)).toEqual(['The Hollow', 'South Gallery']);
     expect(view.now.name).toBe('East Gallery');
     expect(view.now.soFar).toBe(true);
-    expect(view.rows[0].text).toBe('2,580 of 2,620');
-    expect(view.now.text).toBe('1,900 of 7,990 so far');
-    expect(view.line).toBe('brought out 8,790 of 68,850');
-    expect(view.foot).toBe('The mine: brought out 8,790 of 68,850');
+    expect(view.rows[0].text).toBe(`2,580 of ${figure(held(specOf('hollow')))}`);
+    expect(view.now.text).toBe(`2,500 of ${figure(held(specOf('east-gallery')))} so far`);
+    const line = `brought out ${figure(2580 + 4310 + 2500)} of ${figure(runHeld(RUN))}`;
+    expect(view.line).toBe(line);
+    expect(view.foot).toBe(`The mine: ${line}`);
   });
 });
 
 describe('saved and reloaded, the ledger is as it was (criterion 4)', () => {
-  it('puts a save from before the ledger in with an empty one, and the taken worked out from its heaps', () => {
-    const spec = specOf('east-gallery');
-    const value = caveStock(spec).value;
-    // 3,800 of heaps in the east gallery, 1,950 of it left: 1,850 has been brought out, and was before there was a ledger
-    const raw = JSON.parse(saveIn('east-gallery', { left: [[], ...Array.from({ length: 0 }, () => [])] })) as Record<
-      string,
-      unknown
-    >;
-    delete raw.taken;
-    delete raw.ledger;
-    delete raw.cracked;
-    delete raw.toll;
+  it('puts a save from before the ledger in with an empty one, and only what it had paid of its toll as taken', () => {
+    const raw = JSON.parse(saveIn('east-gallery')) as Record<string, unknown>;
+    for (const key of ['taken', 'ledger', 'cracked', 'toll', 'layout']) delete raw[key];
+    // 3,800 of heaps in the east gallery as it was drawn then, 2,400 of it left: 1,400 had gone, and half of it was toll
     raw.left = [[1500, 0, 20, 10, 0, 0, 0, 0, 0]];
-    const lying = 1500 + 20 * KIND_VALUE[2] + 10 * KIND_VALUE[3];
+    expect(1500 + 20 * KIND_VALUE[2] + 10 * KIND_VALUE[3]).toBe(2400);
     const e = newEconomy(JSON.stringify(raw));
     expect(e.save.ledger, 'no row was ever written').toEqual([]);
-    expect(e.save.taken, 'the heaps’ worth less what lies').toBe(value - lying);
-    // a save that says nothing of what lies has nothing worked out
-    const bare = JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
-    bare.left = [];
-    expect(newEconomy(JSON.stringify(bare)).save.taken).toBe(0);
+    expect([e.save.toll, e.save.taken]).toEqual([700, 700]);
+    // a save that says nothing of what lies has paid nothing, and taken nothing
+    raw.left = [];
+    expect(newEconomy(JSON.stringify(raw)).save.taken).toBe(0);
   });
 
-  it('counts the geodes of an old save that no longer stand as cracked, and a cave not yet begun as none', () => {
-    // the South Gallery has two geodes: a save with one standing, from before they were counted, has cracked the other
-    const raw = JSON.parse(saveIn('south-gallery')) as Record<string, unknown>;
-    delete raw.cracked;
+  it('counts no geode of an old save cracked, since its cave begins again, and holds a current count to the cave’s own', () => {
+    // the South Gallery has two geodes: a save from before the caves were drawn again, with one standing
+    const raw = JSON.parse(saveIn('south-gallery', { cracked: 1 })) as Record<string, unknown>;
     raw.geodes = [-136, 4, 1.6];
-    expect(newEconomy(JSON.stringify(raw)).save.cracked).toBe(1);
-    raw.geodes = [];
-    expect(newEconomy(JSON.stringify(raw)).save.cracked, 'none standing').toBe(2);
-    raw.geodes = null;
-    expect(newEconomy(JSON.stringify(raw)).save.cracked, 'not yet begun: all standing').toBe(0);
-    // a count the save gives is kept, to the cave's own number
-    raw.cracked = 1;
-    expect(newEconomy(JSON.stringify(raw)).save.cracked).toBe(1);
-    raw.cracked = 9;
-    expect(newEconomy(JSON.stringify(raw)).save.cracked, 'no more than the cave has').toBe(2);
+    delete raw.layout;
+    const old = newEconomy(JSON.stringify(raw)).save;
+    expect([old.cracked, old.geodes]).toEqual([0, null]);
+    const now = (cracked: number) => newEconomy(saveIn('south-gallery', { cracked })).save.cracked;
+    expect(now(1)).toBe(1);
+    expect(now(9), 'no more than the cave has').toBe(2);
   });
 
   it('keeps taken at least the toll paid, for a save that says it paid more than it brought out', () => {

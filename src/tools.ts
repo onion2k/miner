@@ -29,10 +29,10 @@ import { offRoad, type Road } from './right-of-way';
 /** What a robo-dozer is: smaller and slower than the player's, and tireless. */
 export const BOT_SCALE = 0.68;
 export const BOT_SPEC: DozerSpec = {
-  maxSpeed: 7.5,
-  accel: 12,
+  maxSpeed: 10,
+  accel: 16,
   turnRate: 1.9,
-  bladeWidth: 7,
+  bladeWidth: 9,
   magnetRadius: 0,
   magnetStrength: 0,
 };

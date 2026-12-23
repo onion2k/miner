@@ -20,6 +20,7 @@
 
 import { drainOf } from './currents';
 import { hash, noise } from './noise';
+import { pileReach } from './pile';
 
 export { hash };
 
@@ -250,8 +251,11 @@ export interface CaveSpec {
   secrets: Secret[];
   walls: Wall[];
   stashes: Stash[];
-  /** How many barrels it has. */
-  barrels: number;
+  /**
+   * Where its barrels stand, in world units: one behind each big pile, on the far side of it from the hole, and the rest by
+   * the geodes and out on the floor. Placed by hand, since what a barrel is for is what it stands beside.
+   */
+  barrels: BarrelSpot[];
   /** The currents that run through it; left out, none. */
   currents?: CurrentSpec[];
   /** The geodes that stand about it, to be cracked by a barrel's blast; left out, none. */
@@ -269,13 +273,6 @@ export interface CaveSpec {
    * so evenly that nothing of its own can be seen to glow.
    */
   floorLampSpacing?: number;
-  /**
-   * How many steps of a sixtieth of a second the heaps are let fall and settle before anyone sees the cave; left
-   * out, `SETTLE_STEPS`. The physics is the same steps whichever way they are split, so a heap at rest is the
-   * same heap: a cave with a great many bodies takes fewer here, and the rest of the settling is done in the
-   * frames after, where it is a few milliseconds a frame and not a pause in the swap.
-   */
-  settle?: number;
   /** What share of the usual stones, plants and crystals the biome stands on its rock, 0 to 1; left out, all of it. */
   dressing?: number;
 }
@@ -624,18 +621,16 @@ export function buildCave(spec: CaveSpec): Cave {
     carveRect(cells, grid, wall[0], wall[1], wall[2], wall[3], SECRET + k, true);
   });
   const lamps = placeLamps(cells, spec, grid);
-  const barrels = placeBarrels(cells, spec, grid, lamps);
   return {
     spec,
     grid,
     holes: spec.holes,
     cells,
     lamps,
-    barrels,
+    barrels: spec.barrels,
     currents: spec.currents ?? [],
     drains: (spec.currents ?? []).flatMap((c) => drainOf(c) ?? []),
-    // after the barrels, and never fed into them, so the barrels stand where they always have
-    geodes: placeGeodes(cells, spec, grid, lamps, barrels),
+    geodes: placeGeodes(cells, spec, grid, lamps),
     solid(open, revealed = [], broken = []) {
       const out = new Uint8Array(cols * rows);
       for (let i = 0; i < cells.length; i++) {
@@ -670,9 +665,6 @@ export const LAMP_SPACING = 10,
   LAMP_OFF_ROCK = 1.4,
   FLOOR_LAMP_SPACING = 20;
 
-/** How far apart barrels stand, at least. */
-const BARREL_SPACING = 16;
-
 /** Whether a point is within `margin` of the rim of any hole, past its radius. */
 export function nearHole(holes: readonly HoleSpec[], x: number, y: number, margin: number): boolean {
   return holes.some((h) => Math.hypot(x - h.x, y - h.y) < h.radius + margin);
@@ -702,60 +694,6 @@ export function nearCutting(grid: Grid, spec: CaveSpec, x: number, y: number, ma
   });
 }
 
-/**
- * Where the barrels stand: out on the floor the dozer drives, with floor all
- * round, clear of the heaps, the belts, the lamps, the holes, the cuttings
- * and anything that opens; spread about, and the same every time. Not behind
- * a brick wall, where they would be no use to anyone.
- */
-function placeBarrels(cells: Uint8Array, spec: CaveSpec, grid: Grid, lamps: readonly Lamp[]): BarrelSpot[] {
-  const { cols, rows } = grid;
-  const at = (tx: number, ty: number) => (tx < 0 || ty < 0 || tx >= cols || ty >= rows ? ROCK : cells[ty * cols + tx]);
-  // the floor joined to a hole with every wall standing
-  const joined = new Uint8Array(cols * rows);
-  const stack = spec.holes.map(
-    (h) => Math.floor((h.y - grid.originY) / TILE) * cols + Math.floor((h.x - grid.originX) / TILE),
-  );
-  while (stack.length) {
-    const t = stack.pop()!;
-    const c = cells[t];
-    if (joined[t] || !(c === OPEN || (c >= BRICK && c < EXIT))) continue;
-    joined[t] = 1;
-    const tx = t % cols;
-    if (tx > 0) stack.push(t - 1);
-    if (tx < cols - 1) stack.push(t + 1);
-    if (t >= cols) stack.push(t - cols);
-    if (t < cols * (rows - 1)) stack.push(t + cols);
-  }
-  // Every tile with floor all round it, ranked, and only then asked the expensive things (how near a hole, a heap, a
-  // belt, a cutting or a lamp it is) in rank order, until there are barrels enough: a cave with thousands of such
-  // tiles and a handful of barrels asks of a few dozen. The answer is the same as asking every tile first, since
-  // asking does not depend on the order and a stable sort keeps the order of equal ranks.
-  const candidates: { tx: number; ty: number; rank: number }[] = [];
-  for (let ty = 2; ty < rows - 2; ty++) {
-    for (let tx = 2; tx < cols - 2; tx++) {
-      if (!joined[ty * cols + tx] || at(tx, ty) !== OPEN) continue;
-      let clear = true;
-      for (let oy = -1; oy <= 1 && clear; oy++)
-        for (let ox = -1; ox <= 1; ox++) if (at(tx + ox, ty + oy) !== OPEN) clear = false;
-      if (!clear) continue;
-      candidates.push({ tx, ty, rank: hash(tx, ty, 91) });
-    }
-  }
-  candidates.sort((a, b) => a.rank - b.rank);
-  const out: BarrelSpot[] = [];
-  for (const { tx, ty } of candidates) {
-    if (out.length >= spec.barrels) break;
-    const [x, y] = tileCentre(grid, tx, ty);
-    if (nearHole(spec.holes, x, y, 12) || nearHeap(spec, x, y, 5) || nearBelt(spec, x, y, 4)) continue;
-    if (nearCutting(grid, spec, x, y, 2)) continue;
-    if (lamps.some((l) => Math.hypot(l.x - x, l.y - y) < 5)) continue;
-    if (out.some((b) => Math.hypot(b.x - x, b.y - y) < BARREL_SPACING)) continue;
-    out.push({ x, y });
-  }
-  return out;
-}
-
 /** How far apart geodes stand, at least; how far from a barrel, a lamp, a hole, a heap, a cutting, a belt and a current. */
 export const GEODE_SPACING = 14,
   GEODE_FROM_BARREL = 6,
@@ -767,16 +705,9 @@ export const GEODE_SPACING = 14,
 /**
  * Where the geodes stand: on open floor joined to a hole without crossing a wall, so never in a side room
  * behind one, with floor all round and room to spare, clear of the heaps, the holes, the belts, the currents
- * and their drains, the cuttings, the lamps and the barrels; spread about, and the same every time. Placed
- * after the barrels and fed back into nothing, so the barrels do not move for them.
+ * and their drains, the cuttings, the lamps and the barrels; spread about, and the same every time.
  */
-function placeGeodes(
-  cells: Uint8Array,
-  spec: CaveSpec,
-  grid: Grid,
-  lamps: readonly Lamp[],
-  barrels: readonly BarrelSpot[],
-): Geode[] {
+function placeGeodes(cells: Uint8Array, spec: CaveSpec, grid: Grid, lamps: readonly Lamp[]): Geode[] {
   const count = spec.geodes?.count ?? 0;
   if (!count) return [];
   const { cols, rows } = grid;
@@ -815,7 +746,7 @@ function placeGeodes(
     if (nearBelt(spec, x, y, GEODE_FROM_BELT) || nearCutting(grid, spec, x, y, 2)) continue;
     if (nearCurrent(spec, x, y, GEODE_FROM_CURRENT)) continue;
     if (lamps.some((l) => Math.hypot(l.x - x, l.y - y) < 5)) continue;
-    if (barrels.some((b) => Math.hypot(b.x - x, b.y - y) < GEODE_FROM_BARREL)) continue;
+    if (spec.barrels.some((b) => Math.hypot(b.x - x, b.y - y) < GEODE_FROM_BARREL)) continue;
     if (out.some((g) => Math.hypot(g.x - x, g.y - y) < GEODE_SPACING)) continue;
     out.push({ x, y });
   }
@@ -830,13 +761,19 @@ function nearCurrent(spec: CaveSpec, x: number, y: number, margin: number): bool
       len2 = dx * dx + dy * dy || 1;
     const k = Math.max(0, Math.min(1, ((x - c.x0) * dx + (y - c.y0) * dy) / len2));
     if (Math.hypot(x - (c.x0 + dx * k), y - (c.y0 + dy * k)) < c.width / 2 + margin) return true;
-    return !!c.drain && Math.hypot(x - c.x1, y - c.y1) < c.drain.radius + margin;
+    const drain = drainOf(c);
+    return !!drain && Math.hypot(x - drain.x, y - drain.y) < drain.radius + margin;
   });
 }
 
 /** Whether a point is within `margin` of the edge of any heap. */
 function nearHeap(spec: CaveSpec, x: number, y: number, margin = 4): boolean {
-  return spec.heaps.some((h) => Math.hypot(h.x - x, h.y - y) < Math.sqrt(h.coins) * 0.36 + margin);
+  return spec.heaps.some((h) => Math.hypot(h.x - x, h.y - y) < pileReach(h.coins) + margin);
+}
+
+/** Whether a point is too near a barrel for a lamp to stand: the machine has to get to the barrel. */
+function nearBarrel(spec: CaveSpec, x: number, y: number): boolean {
+  return spec.barrels.some((b) => Math.hypot(b.x - x, b.y - y) < 5);
 }
 
 /** Whether a point is within `margin` of the side of any belt that can be bought. */
@@ -884,6 +821,7 @@ function placeLamps(cells: Uint8Array, spec: CaveSpec, grid: Grid): Lamp[] {
       const x = cx - (nx / len) * (TILE / 2 - LAMP_OFF_ROCK),
         y = cy - (ny / len) * (TILE / 2 - LAMP_OFF_ROCK);
       if (nearHole(spec.holes, x, y, 8) || nearHeap(spec, x, y) || nearBelt(spec, x, y)) continue;
+      if (nearBarrel(spec, x, y) || nearCurrent(spec, x, y, 1.6)) continue;
       if (nearCutting(grid, spec, x, y, 1)) continue;
       if (out.some((l) => Math.hypot(l.x - x, l.y - y) < (spec.lampSpacing ?? LAMP_SPACING))) continue;
       out.push({ x, y, height: LAMP_HEIGHT });
@@ -906,6 +844,7 @@ function placeLamps(cells: Uint8Array, spec: CaveSpec, grid: Grid): Lamp[] {
       if (!clear) continue;
       const [x, y] = tileCentre(grid, tx, ty);
       if (nearHole(spec.holes, x, y, 10) || nearHeap(spec, x, y, 1.5) || nearBelt(spec, x, y)) continue;
+      if (nearBarrel(spec, x, y) || nearCurrent(spec, x, y, 1.6)) continue;
       if (nearCutting(grid, spec, x, y, 1)) continue;
       if (out.some((l) => Math.hypot(l.x - x, l.y - y) < 12)) continue;
       out.push({ x, y, height: LAMP_HEIGHT });

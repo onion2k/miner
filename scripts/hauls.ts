@@ -22,17 +22,17 @@ export const HAUL_LIMIT: Record<string, number> = {
 };
 
 /**
- * How far along the floor each tile is from the nearest hole, in world units, with every wall down and
- * the way out open; Infinity where the dozer cannot get. A plain Dijkstra over the tiles, eight ways,
+ * How far along the floor each tile is from the nearest hole, in world units, with the way out open and every
+ * wall down, or every wall `standing`; Infinity where the dozer cannot get. A plain Dijkstra over the tiles, eight ways,
  * never cutting a corner through rock: the drones' own field (`Nav.toHole`) prices a tile beside the
  * rock higher than one in the open, which says which way to go but not how far it is.
  */
-export function haulField(cave: Cave): Float64Array {
+export function haulField(cave: Cave, standing = false): Float64Array {
   const { cols, rows, originX, originY } = cave.grid;
   const solid = cave.solid(
     true,
     cave.spec.secrets.map(() => false),
-    cave.spec.walls.map(() => true),
+    cave.spec.walls.map(() => !standing),
   );
   const dist = new Float64Array(cols * rows).fill(Infinity);
   const queue: [number, number][] = [];

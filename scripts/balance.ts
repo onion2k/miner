@@ -190,7 +190,7 @@ async function main() {
   const seeds = Array.from({ length: (range[1] ?? range[0]) - range[0] + 1 }, (_, k) => range[0] + k);
   const profiles = (value('profile') ? [value('profile')] : ['thorough', 'rusher']) as Profile[];
   const caves = value('caves') !== undefined ? +value('caves')! : undefined;
-  const capMinutes = +(value('cap') ?? 90);
+  const capMinutes = +(value('cap') ?? 120);
   const started = performance.now();
   const runs = await runAll(profiles.flatMap((profile) => seeds.map((seed) => ({ seed, profile, caves, capMinutes }))));
   console.log(`${runs.length} play-throughs (${((performance.now() - started) / 1000).toFixed(1)} s)`);

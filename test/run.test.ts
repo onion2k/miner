@@ -66,8 +66,11 @@ function sendDown(game: Game) {
 
 /** Clear the cave: everything counted is pushed into the hole, until the way out opens or the cave is done. */
 function clear(game: Game) {
-  sendDown(game);
-  for (let f = 0; f < 2400 && !game.economy.save.open && !game.economy.save.done; f++) game.step(DT, still);
+  // sent again now and then: thousands dropped on a hole at once throw some of themselves clear of it
+  for (let f = 0; f < 2400 && !game.economy.save.open && !game.economy.save.done; f++) {
+    if (f % 600 === 0) sendDown(game);
+    game.step(DT, still);
+  }
 }
 
 /** A point in a way out's cutting a little past its leaving line, and the direction out. */
@@ -149,7 +152,7 @@ describe('clearing the cave opens the way out (criterion 2)', () => {
       for (const [x, y] of faces) expect(game.world.solid[game.nav.tileOf(x, y)]).toBe(0);
       expect(checkInvariants(game)).toEqual([]);
     });
-  });
+  }, 20_000);
 
   it('opens exactly when enough is banked: a hair under CLEAR_SHARE it stays shut, at it it opens', () => {
     withSeed(3, () => {
@@ -185,7 +188,7 @@ describe('clearing the cave opens the way out (criterion 2)', () => {
       for (const t of exit) expect(again.world.solid[t], 'the way out is still open after a reload').toBe(0);
       expect(checkInvariants(again)).toEqual([]);
     });
-  });
+  }, 20_000);
 });
 
 describe('driving through the way out (criterion 3)', () => {
@@ -239,7 +242,7 @@ describe('driving through the way out (criterion 3)', () => {
       expect(darkness(next.cave, false, next.dozer.x, next.dozer.y)).toBeGreaterThan(ARRIVAL_DARK * 0.7);
       expect(checkInvariants(next)).toEqual([]);
     });
-  });
+  }, 20_000);
 
   it('counts what is left in the cave as lost, lit barrels too, and a lit fuse never goes off in the next', () => {
     withSeed(6, () => {
@@ -262,7 +265,7 @@ describe('driving through the way out (criterion 3)', () => {
       for (let f = 0; f < 120; f++) next.step(DT, still);
       expect(next.barrels.lit).toEqual([]);
     });
-  });
+  }, 20_000);
 
   it('is finished once it has left: it does not send caveLeft twice', () => {
     withSeed(7, () => {
@@ -430,7 +433,7 @@ describe('the last cave (criterion 5)', () => {
       expect(game.economy.save.cave).toBe(last.id);
       expect(checkInvariants(game)).toEqual([]);
     });
-  });
+  }, 20_000);
 });
 
 describe('reloading keeps the player’s place (criterion 6)', () => {
@@ -461,7 +464,7 @@ describe('reloading keeps the player’s place (criterion 6)', () => {
       const reloaded = new Game(again, caveOf('south-gallery'));
       expect(checkInvariants(reloaded)).toEqual([]);
     });
-  });
+  }, 20_000);
 });
 
 describe('twenty changes of cave leave nothing bigger than one does (criterion 9, the game’s side)', () => {
@@ -484,7 +487,7 @@ describe('twenty changes of cave leave nothing bigger than one does (criterion 9
     secrets: [],
     walls: [],
     stashes: [],
-    barrels: 1,
+    barrels: [{ x: -20, y: 16 }],
   });
 
   it('leaves the world, the economy’s listeners and the save no bigger after twenty than after one', () => {

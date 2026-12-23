@@ -72,7 +72,7 @@ function seeded(n: number): () => number {
   };
 }
 
-export function playThrough({ seed, profile, caves = RUN.length, capMinutes = 90 }: PlayOptions): PlayRun {
+export function playThrough({ seed, profile, caves = RUN.length, capMinutes = 120 }: PlayOptions): PlayRun {
   const started = performance.now();
   const saved = Math.random;
   Math.random = seeded(seed);

@@ -29,7 +29,7 @@ describe('the game', () => {
       const { game } = told();
       expect(game.economy.save.cave).toBe('hollow');
       expect(game.world.live).toBeGreaterThan(1000);
-      expect(game.stock.kinds[BARREL_KIND]).toBe(specOf('hollow').barrels);
+      expect(game.stock.kinds[BARREL_KIND]).toBe(specOf('hollow').barrels.length);
       expect(checkInvariants(game)).toEqual([]);
     });
   });

@@ -11,14 +11,16 @@ import {
   treasureBricks,
   wallTiles,
 } from '../src/walls';
-import { IDS, caveOf, withSeed } from './helpers';
+import { IDS, caveOf, specOf, withSeed } from './helpers';
 
 /** Every cave of the run that has a wall, each wall of each. */
 const WALLED = IDS.map(caveOf).flatMap((cave) => cave.spec.walls.map((wall, w) => ({ cave, wall, w })));
 
 describe('the brick walls', () => {
-  it('are in every cave but the Hollow', () => {
-    expect(WALLED.map(({ cave }) => cave.spec.id)).toEqual(IDS.slice(1));
+  it('are in every cave but the Hollow, one at each end of each side room', () => {
+    const want = IDS.slice(1).flatMap((id) => specOf(id).stashes.flatMap(() => [id, id]));
+    expect(WALLED.map(({ cave }) => cave.spec.id)).toEqual(want);
+    expect(new Set(want)).toEqual(new Set(IDS.slice(1)));
   });
 
   it('lay every wall in courses, two deep, filling its span', () => {

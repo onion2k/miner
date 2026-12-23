@@ -7,8 +7,11 @@
  */
 import type { CaveSpec } from './cave';
 import type { DozerSpec } from './dozer';
+import { LAYOUT } from './layout';
 import { validRows, type Row } from './ledger';
 import { KINDS, KIND_VALUE } from './physics';
+
+export { LAYOUT };
 
 /**
  * Where a body came from, for what is left of it: the cave itself, by 0; then
@@ -62,6 +65,8 @@ export interface Save {
   flag: boolean;
   /** The last cave is cleared too. */
   done: boolean;
+  /** Which drawing of the caves what follows is said of: `LAYOUT` for one written now. */
+  layout: number;
   /** A row of the ledger for each cave left, in the run's order: at most one fewer than the run has caves, since the last is never left. */
   ledger: Row[];
   // What follows is the cave the player is in, and is sized to it and emptied when it is left.
@@ -111,16 +116,16 @@ export type Fitting = 'blade' | 'scoop';
  * can be fitted in the blade's place, and the blade kept, and is worked with Space and E, or the pad's buttons.
  *
  * Priced against the blades it pushes as well as. Over a long push the first keeps hold of what a blade 10 across
- * does, which is 380 of blades, and the second of what the widest does, which is 1,180; each costs about half
+ * does, which is 760 of blades, and the second of what the widest does, which is 2,360; each costs about half
  * as much again as those, for the lifting and carrying a blade cannot do. The third pushes more than any
  * blade made, and its step is as much again as the second's, as the steps of the engine and the magnet grow.
  * `test/slow/scoop.test.ts` measures the pushing and holds the prices to it.
  */
 export const SCOOP: { width: number; cost: number }[] = [
   { width: 0, cost: 0 },
-  { width: 9, cost: 600 },
-  { width: 11.5, cost: 1100 },
-  { width: 14, cost: 2000 },
+  { width: 9, cost: 1200 },
+  { width: 11.5, cost: 2200 },
+  { width: 14, cost: 4000 },
 ];
 
 /** The sizes of scoop the workshop sells: a save is held to them. */
@@ -159,7 +164,7 @@ export function tollOf(spec: CaveSpec): number {
 
 /** The bodies the machine can stand on: the bulldozer's tracks, or the Spiderdozer's eight legs. */
 export type Body = 'dozer' | 'spider';
-export const SPIDER_COST = 800;
+export const SPIDER_COST = 1600;
 
 export interface Paint {
   id: string;
@@ -170,31 +175,30 @@ export interface Paint {
 }
 export const PAINTS: Paint[] = [
   { id: 'yellow', name: 'Works Yellow', colour: [0.96, 0.7, 0.12], roughness: 0.45, cost: 0 },
-  { id: 'red', name: 'Fire Engine', colour: [0.85, 0.12, 0.1], roughness: 0.4, cost: 150 },
-  { id: 'blue', name: 'Deep Sea', colour: [0.12, 0.35, 0.85], roughness: 0.4, cost: 150 },
-  { id: 'mint', name: 'Mint Choc', colour: [0.45, 0.85, 0.65], roughness: 0.5, cost: 200 },
-  { id: 'pink', name: 'Bubblegum', colour: [0.95, 0.45, 0.7], roughness: 0.5, cost: 200 },
-  { id: 'black', name: 'Midnight', colour: [0.08, 0.08, 0.1], roughness: 0.25, cost: 300 },
-  { id: 'chrome', name: 'Chrome', colour: [0.9, 0.9, 0.95], roughness: 0.05, cost: 800 },
+  { id: 'red', name: 'Fire Engine', colour: [0.85, 0.12, 0.1], roughness: 0.4, cost: 300 },
+  { id: 'blue', name: 'Deep Sea', colour: [0.12, 0.35, 0.85], roughness: 0.4, cost: 300 },
+  { id: 'mint', name: 'Mint Choc', colour: [0.45, 0.85, 0.65], roughness: 0.5, cost: 400 },
+  { id: 'pink', name: 'Bubblegum', colour: [0.95, 0.45, 0.7], roughness: 0.5, cost: 400 },
+  { id: 'black', name: 'Midnight', colour: [0.08, 0.08, 0.1], roughness: 0.25, cost: 600 },
+  { id: 'chrome', name: 'Chrome', colour: [0.9, 0.9, 0.95], roughness: 0.05, cost: 1600 },
 ];
-export const HORN_COST = 80;
-export const FLAG_COST = 120;
+export const HORN_COST = 160;
+export const FLAG_COST = 240;
 
 const KEY = 'pushminer-save-v1';
 
-// The cave holds about 19,000 all told, and nothing refills it until the end, so
-// the prices add up to a little less than that: the whole workshop and a coat
-// of paint, for a player who gets nearly everything in.
+// The mine holds about 90,000 all told, half of it in the heaps, and nothing refills it until the end. The whole
+// workshop is about 43,000 and the paints 3,600, so that with the tolls paid a player who gets most of it in has it all.
 // `ram` is how hard the engine hits a brick wall driven square into it at speed: a clay brick wall
 // comes down to one such hit from the start, stone to one from a Mk 3, iron-bound to one from a Mk 5,
 // and any of them to enough hits from a lesser engine
 const ENGINE: { maxSpeed: number; accel: number; turnRate: number; ram: number; cost: number }[] = [
   { maxSpeed: 11, accel: 14, turnRate: 1.6, ram: 40, cost: 0 },
-  { maxSpeed: 14, accel: 20, turnRate: 1.9, ram: 55, cost: 50 },
-  { maxSpeed: 17, accel: 28, turnRate: 2.2, ram: 110, cost: 150 },
-  { maxSpeed: 21, accel: 38, turnRate: 2.5, ram: 140, cost: 400 },
-  { maxSpeed: 25, accel: 50, turnRate: 2.8, ram: 260, cost: 900 },
-  { maxSpeed: 30, accel: 64, turnRate: 3.1, ram: 330, cost: 1800 },
+  { maxSpeed: 14, accel: 20, turnRate: 1.9, ram: 55, cost: 100 },
+  { maxSpeed: 17, accel: 28, turnRate: 2.2, ram: 110, cost: 300 },
+  { maxSpeed: 21, accel: 38, turnRate: 2.5, ram: 140, cost: 800 },
+  { maxSpeed: 25, accel: 50, turnRate: 2.8, ram: 260, cost: 1800 },
+  { maxSpeed: 30, accel: 64, turnRate: 3.1, ram: 330, cost: 3600 },
 ];
 /** What a grade of brick wall is called, and how much beating it stands. */
 export const WALL_NAME = ['', 'clay brick', 'stone', 'iron-bound'];
@@ -205,21 +209,21 @@ const RAM_FROM = 3,
 /** The blade at each level: how wide it is, and what that level costs. */
 export const BLADE: { width: number; cost: number }[] = [
   { width: 6.5, cost: 0 },
-  { width: 8, cost: 80 },
-  { width: 10, cost: 300 },
-  { width: 12.5, cost: 800 },
+  { width: 8, cost: 160 },
+  { width: 10, cost: 600 },
+  { width: 12.5, cost: 1600 },
 ];
 const MAGNET: { radius: number; strength: number; cost: number }[] = [
   { radius: 4, strength: 5, cost: 0 },
-  { radius: 6, strength: 9, cost: 100 },
-  { radius: 8.5, strength: 14, cost: 300 },
-  { radius: 11, strength: 20, cost: 700 },
-  { radius: 14, strength: 28, cost: 1400 },
-  { radius: 18, strength: 38, cost: 2600 },
+  { radius: 6, strength: 9, cost: 200 },
+  { radius: 8.5, strength: 14, cost: 600 },
+  { radius: 11, strength: 20, cost: 1400 },
+  { radius: 14, strength: 28, cost: 2800 },
+  { radius: 18, strength: 38, cost: 5200 },
 ];
 const FIT_WORDS = { on: 'fitted', off: 'fit' };
 export const MAX_DRONES = 3;
-const DRONE_COST = [600, 1200, 2200];
+const DRONE_COST = [1200, 2400, 4400];
 
 export interface Offer {
   id: string;
@@ -292,15 +296,22 @@ export function workshopTotal(run: readonly CaveSpec[]): number {
 
 /** The caves the old rooms became, by the room's number in the old map: the hollow, south, north, east, west. */
 const OLD_ROOMS = ['hollow', 'south-gallery', 'north-vault', 'east-gallery', 'west-gallery'];
-/** The order the old rooms opened in, and the room each of the old chambers, side rooms and walls was off. */
+/** The order the old rooms opened in. */
 const OLD_ORDER = [0, 1, 3, 2, 4];
-const OLD_SECRET_ROOM = [1, 2, 3, 4],
-  OLD_STASH_ROOM = [1, 3, 2, 4],
-  OLD_WALL_ROOM = [1, 3, 2, 4];
-/** Where the old save's `left` rows began for the chambers, side rooms and walls, after its five rooms. */
-const OLD_LEFT_SECRETS = 5,
-  OLD_LEFT_STASHES = 9,
-  OLD_LEFT_WALLS = 13;
+
+/**
+ * What each cave's heaps were worth, in coins, before the caves were drawn again with twice the coins: for a save from
+ * before there was a toll, which has paid half of what had gone from the heaps it knew.
+ */
+const FORMER_HEAPS: Record<string, number> = {
+  hollow: 2500,
+  'south-gallery': 3020,
+  'east-gallery': 3800,
+  'north-vault': 4600,
+  warrens: 4650,
+  'west-gallery': 5500,
+  deep: 12240,
+};
 
 const finite = (n: unknown, fallback: number, most = Infinity) =>
   typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.min(n, most) : fallback;
@@ -348,6 +359,7 @@ export class Economy {
       horn: false,
       flag: false,
       done: false,
+      layout: LAYOUT,
       ledger: [] as Row[],
       ...this.perCave(cave),
     };
@@ -409,13 +421,17 @@ export class Economy {
     const cave = this.run.find((c) => c.id === s.cave);
     // a cave that is not in the run is refused by name, and the run begins again from its first
     if (!cave) return;
+    const open = s.open === true && cave !== this.run[this.run.length - 1];
+    const belts = (Array.isArray(s.belts) ? (s.belts as unknown[]) : []).filter((id): id is string =>
+      cave.belts.some((b) => b.id === id),
+    );
+    if (s.layout !== LAYOUT)
+      return this.beginAgain(cave, s, open, belts, numbers((Array.isArray(s.left) ? s.left : [])[0]));
     const fresh = this.perCave(cave);
-    const sources = fresh.left.length;
     Object.assign(save, fresh, {
-      open: s.open === true && cave !== this.run[this.run.length - 1],
-      belts: (Array.isArray(s.belts) ? s.belts : []).filter((id) => cave.belts.some((b) => b.id === id)),
-      // a row for each source of the cave, so a save from before the geodes' source, one row short, keeps every row it
-      // had and gets an empty one for it at the end
+      open,
+      belts,
+      // a row for each source of the cave
       left: fresh.left.map((_, k) => numbers((Array.isArray(s.left) ? s.left : [])[k])),
       secrets: cave.secrets.map((_, k) => (s.secrets as unknown[] | undefined)?.[k] === true),
       walls: cave.walls.map((_, w) => (s.walls as unknown[] | undefined)?.[w] === true),
@@ -425,67 +441,62 @@ export class Economy {
       barrels: s.barrels === null || s.barrels === undefined ? null : numbers(s.barrels),
       geodes: s.geodes === null || s.geodes === undefined ? null : numbers(s.geodes),
       drained: finite(s.drained, 0),
+      cracked: Math.min(cave.geodes?.count ?? 0, Math.floor(finite(s.cracked, 0))),
     });
-    save.toll = this.tollKept(cave, s, save.open || save.done);
-    save.taken = this.takenKept(cave, s);
-    save.cracked = this.crackedKept(cave, s);
+    const due = tollOf(cave);
+    save.toll =
+      typeof s.toll === 'number' && Number.isFinite(s.toll)
+        ? Math.max(0, Math.min(s.toll, due))
+        : save.open || save.done
+          ? due
+          : 0;
+    // never less than the toll paid, which is part of it
+    save.taken = Math.max(finite(s.taken, 0), save.toll);
     if (save.barrels) save.barrels = save.barrels.slice(0, save.barrels.length - (save.barrels.length % 3));
     if (save.geodes) save.geodes = save.geodes.slice(0, save.geodes.length - (save.geodes.length % 3));
-    if (save.left.length !== sources) save.left = fresh.left;
   }
 
   /**
-   * What a save has paid of its cave's toll, held to its range. A save from before there was a toll has none
-   * to read, and nothing is to be taken back from it: it has paid half (`TOLL_TAKE`) of what has already gone from the
-   * cave's heaps, in whole coins, up to the toll, and the whole of it where its way out is open. A row of what is left that is empty
-   * or unknown means the whole cave is still lying, and so nothing paid.
+   * A save of caves drawn otherwise than they are now: the cave it is in begins again, full, since its rubble, barrels,
+   * geodes and what is left are of a cave there no longer is. Everything that is owned goes on, the cave's belts with
+   * it, and so do a way out already open, a finished game, and what has been paid of the toll. `lying` is what the save
+   * says was left of the cave's heaps, by kind, which only a save from before the toll has any use for.
    */
-  private tollKept(cave: CaveSpec, s: Record<string, unknown>, cleared: boolean): number {
+  private beginAgain(cave: CaveSpec, s: Record<string, unknown>, open: boolean, belts: string[], lying: number[]) {
+    const save = this.save;
+    Object.assign(save, this.perCave(cave), { open, belts });
+    save.toll = this.tollBefore(cave, s, open || save.done, lying);
+    // the coins that paid it were banked in this cave, and the ledger holds that a cave has taken at least its toll
+    save.taken = save.toll;
+    // a finished game's cave is put back only as far as the save says what is in it, and here that is all of it
+    if (save.done) save.left[0] = caveStock(cave).kinds;
+  }
+
+  /**
+   * What an old save has paid of its cave's toll, held to what the cave asks now. A way out that is open, or a game
+   * that is done, has paid it whole, or a player would go on paying for a way already opened. A save from before there
+   * was a toll has none to read, and nothing is to be taken back from it: it has paid half (`TOLL_TAKE`) of what had
+   * gone from the heaps as they then were, in whole coins, up to what the toll then was. A row of what is left that is empty means the whole cave
+   * was still lying, and so nothing paid.
+   */
+  private tollBefore(cave: CaveSpec, s: Record<string, unknown>, cleared: boolean, lying: number[]): number {
     const due = tollOf(cave);
-    if (typeof s.toll === 'number' && Number.isFinite(s.toll)) return Math.max(0, Math.min(s.toll, due));
     if (cleared) return due;
-    return Math.max(0, Math.min(due, Math.floor(this.goneFromHeaps(cave) * TOLL_TAKE)));
-  }
-
-  /**
-   * What has gone from the cave's heaps, in coins, as the save's row of what is left says: the heaps' worth less what
-   * lies. A row that is empty or unknown means the whole cave is still lying, and so nothing has gone. What an old save
-   * has to go on for what was paid and what was brought out, said once.
-   */
-  private goneFromHeaps(cave: CaveSpec): number {
-    const left = this.save.left[0];
-    if (!left.length) return 0;
-    const lying = left.reduce((sum, n, k) => sum + n * (KIND_VALUE[k] ?? 0), 0);
-    return Math.max(0, caveStock(cave).value - lying);
-  }
-
-  /**
-   * What a save has banked in its cave, in coins. A save from before the ledger has none to read: it has brought out what
-   * has gone from the cave's heaps. Never less than the toll paid, which is part of it.
-   */
-  private takenKept(cave: CaveSpec, s: Record<string, unknown>): number {
-    const given = finite(s.taken, -1);
-    return Math.max(given >= 0 ? given : this.goneFromHeaps(cave), this.save.toll);
-  }
-
-  /**
-   * How many of the cave's geodes a save has cracked. A save from before they were counted has the ones no longer
-   * standing, which it can only say were cracked; a cave not yet begun has all of them standing.
-   */
-  private crackedKept(cave: CaveSpec, s: Record<string, unknown>): number {
-    const of = cave.geodes?.count ?? 0;
-    const standing = Array.isArray(s.geodes) ? Math.floor(numbers(s.geodes).length / 3) : of;
-    return Math.min(of, Math.floor(finite(s.cracked, Math.max(0, of - standing))));
+    if (typeof s.toll === 'number' && Number.isFinite(s.toll)) return Math.max(0, Math.min(s.toll, due));
+    if (!lying.length) return 0;
+    const still = lying.reduce((sum, n, k) => sum + n * (KIND_VALUE[k] ?? 0), 0);
+    const former = FORMER_HEAPS[cave.id] ?? 0;
+    // and no more than the toll was of those heaps, which was all there was to pay
+    const asked = Math.round((former * TOLL_SHARE) / 100) * 100;
+    return Math.max(0, Math.min(due, asked, Math.floor((former - still) * TOLL_TAKE)));
   }
 
   /**
    * A save from when the caves were five rooms of one: the room being cleared becomes the cave of the
-   * same name, with what was left of it and of its chamber, side room and wall, and its belt. Where the
-   * rubble and the barrels lay was in the old map's coordinates, and which lamps were broken was by the
-   * old map's list, so those start afresh. The next room's gate being open is the way out being open.
+   * same name, with its belt, and begins again like any other old save. The next room's gate being open
+   * is the way out being open.
    */
   private carryOver(s: Record<string, unknown>) {
-    const save = this.save;
     const areas = Array.isArray(s.areas) ? (s.areas as unknown[]).map((a) => a === true) : [true];
     areas[0] = true;
     while (areas.length < OLD_ROOMS.length) areas.push(false);
@@ -494,42 +505,15 @@ export class Economy {
     const furthest = OLD_ORDER.reduce((f, a, n) => (areas[a] ? n : f), 0);
     const room = typeof s.room === 'number' && OLD_ORDER.includes(s.room) ? s.room : OLD_ORDER[furthest];
     const cave = this.run.find((c) => c.id === OLD_ROOMS[room]) ?? this.run[0];
-    const fresh = this.perCave(cave);
-    Object.assign(save, fresh);
     const last = cave === this.run[this.run.length - 1];
     const after = OLD_ORDER.indexOf(room) + 1;
-    save.open = !last && after < OLD_ORDER.length && areas[OLD_ORDER[after]];
-    const belts = Array.isArray(s.belts) ? (s.belts as unknown[]) : [];
-    if (belts[room] === true && cave.belts.length) save.belts = [cave.belts[0].id];
-    // what was left: a flat row of kinds, for the oldest, or a row a source
+    const open = !last && after < OLD_ORDER.length && areas[OLD_ORDER[after]];
+    const bought = Array.isArray(s.belts) ? (s.belts as unknown[]) : [];
+    const belts = bought[room] === true && cave.belts.length ? [cave.belts[0].id] : [];
+    // what was left: a flat row of kinds, for the oldest, or a row a room
     const left = s.left;
-    const sources = sourcesOf(cave);
-    if (Array.isArray(left) && left.length === 5 && typeof left[0] === 'number') save.left[0] = numbers(left);
-    else if (Array.isArray(left)) {
-      save.left[0] = numbers(left[room]);
-      cave.secrets.forEach((_, k) => {
-        const old = OLD_SECRET_ROOM.indexOf(room);
-        if (old >= 0) save.left[sources.chamber(k)] = numbers(left[OLD_LEFT_SECRETS + old]);
-      });
-      cave.stashes.forEach((_, k) => {
-        const old = OLD_STASH_ROOM.indexOf(room);
-        if (old >= 0) save.left[sources.stash(k)] = numbers(left[OLD_LEFT_STASHES + old]);
-      });
-      cave.walls.forEach((_, w) => {
-        const old = OLD_WALL_ROOM.indexOf(room);
-        if (old >= 0) save.left[sources.wall(w)] = numbers(left[OLD_LEFT_WALLS + old]);
-      });
-    }
-    // the one chamber and the one wall off the room
-    const secret = OLD_SECRET_ROOM.indexOf(room),
-      wall = OLD_WALL_ROOM.indexOf(room);
-    save.toll = this.tollKept(cave, s, save.open || save.done);
-    save.taken = this.takenKept(cave, s);
-    if (cave.secrets.length && secret >= 0) save.secrets[0] = (s.secrets as unknown[] | undefined)?.[secret] === true;
-    if (cave.walls.length && wall >= 0) {
-      save.walls[0] = (s.walls as unknown[] | undefined)?.[wall] === true;
-      save.wallDamage[0] = finite((s.wallDamage as unknown[] | undefined)?.[wall], 0);
-    }
+    const flat = Array.isArray(left) && left.length === 5 && typeof left[0] === 'number';
+    this.beginAgain(cave, s, open, belts, numbers(flat ? left : (left as unknown[] | undefined)?.[room]));
   }
 
   get bank() {

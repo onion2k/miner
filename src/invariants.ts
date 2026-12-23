@@ -2,7 +2,7 @@
  * What must always be true of the game, however it has been played: the
  * rules that, broken, are a bug whatever the feature was.
  *
- * Nothing solid is in the rock and nothing is not a number. What the scoop
+ * Nothing solid is in the rock and nothing is not a number, and nothing lies asleep on nothing. What the scoop
  * holds is carried, worth something, and no more than it takes. The counts the
  * game keeps of what is in the cave agree with what is in it. The world's
  * holes are the cave's holes and then its drains. The bank is a
@@ -20,6 +20,63 @@ import type { Game } from './game';
 import { BARREL_KIND, GEODE_KIND, KINDS, KIND_NAME, KIND_VALUE } from './physics';
 import { SCOOP_MOST } from './scoop';
 import { NO_SOURCE } from './stock';
+
+/**
+ * How long something may be seen asleep on nothing before it is a rule broken, in game seconds: footing looks under
+ * what has been stirred every few steps, and wakes it, so a coin just left behind is in the air for a moment.
+ */
+const HANG_FOR = 1;
+/**
+ * How far off the floor a body must be to need anything under it, how near that must be, and how wide a cell is. A
+ * coin can fall asleep a little clear of the gem it has settled on, by 0.16 as seen, which is lying on it all the same.
+ */
+const OFF = 0.15,
+  NEAR = 0.2,
+  CELL = 4;
+
+/** What was last seen in the air in each game, by slot, and since when. */
+const hung = new WeakMap<Game, Map<number, { x: number; y: number; z: number; since: number }>>();
+
+/**
+ * The bodies asleep off the floor with nothing lower near enough to hold them up, seen so for `HANG_FOR` in the same
+ * place. It looks for itself and asks nothing of footing, which is what it is checking.
+ */
+function hanging(game: Game): number[] {
+  const { world } = game;
+  const { x, y, z, r } = world;
+  const cells = new Map<number, number[]>();
+  const key = (cx: number, cy: number) => cx * 100_003 + cy;
+  for (let i = 0; i < world.count; i++) {
+    if (!world.alive[i] || world.carried[i]) continue;
+    const k = key(Math.floor(x[i] / CELL), Math.floor(y[i] / CELL));
+    const cell = cells.get(k);
+    if (cell) cell.push(i);
+    else cells.set(k, [i]);
+  }
+  const borne = (i: number) => {
+    const cx = Math.floor(x[i] / CELL),
+      cy = Math.floor(y[i] / CELL);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (const j of cells.get(key(cx + dx, cy + dy)) ?? [])
+          if (j !== i && z[j] < z[i] && Math.hypot(x[j] - x[i], y[j] - y[i], z[j] - z[i]) < r[i] + r[j] + NEAR)
+            return true;
+    return false;
+  };
+  const before = hung.get(game);
+  const now = new Map<number, { x: number; y: number; z: number; since: number }>();
+  const out: number[] = [];
+  for (let i = 0; i < world.count; i++) {
+    if (!world.alive[i] || !world.asleep[i] || world.carried[i] || z[i] <= r[i] + OFF || borne(i)) continue;
+    const was = before?.get(i);
+    const same = was && Math.hypot(was.x - x[i], was.y - y[i], was.z - z[i]) < NEAR;
+    const seen = same ? was : { x: x[i], y: y[i], z: z[i], since: game.t };
+    now.set(i, seen);
+    if (game.t - seen.since >= HANG_FOR) out.push(i);
+  }
+  hung.set(game, now);
+  return out;
+}
 
 /** How many broken rules of one sort are reported before the rest are only counted. */
 const EACH = 3;
@@ -81,6 +138,8 @@ export function checkInvariants(game: Game): string[] {
       if (bySource[s][k] !== (stock.left[s][k] ?? 0))
         miscounted.push(`source ${s} ${KIND_NAME[k]}: counted ${stock.left[s][k]}, holds ${bySource[s][k]}`);
   report('counts', miscounted);
+
+  report('hanging', hanging(game).map(at));
 
   // the scoop holds bodies that are there, held, out of the rock and worth something, as many as it takes and no more; and nothing
   // is held by the world that the scoop does not hold, which would hang in the air for ever

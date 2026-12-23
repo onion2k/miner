@@ -2,8 +2,8 @@
  * What a cave is lit and dressed with: its lamps, and the stones, plants and crystals its biome stands on
  * the rock. A cave of many short walls, the Warrens, has a great length of rock face for its floor and
  * would hold twice the lamps and dressing of a cave of one ring, which is a frame more to draw; it asks
- * for less through `lampSpacing` and `dressing`. Both default to the old behaviour, which the hashes here
- * hold for every cave that was placed before they existed, as the cells are held in `shapes.test.ts`.
+ * for less through `lampSpacing` and `dressing`. The hashes here hold how the caves that ask for neither are
+ * lit and dressed, on the maps as they were approved, as the cells are held in `shapes.test.ts`.
  */
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
@@ -25,22 +25,19 @@ function dressed(spec: CaveSpec) {
   return { cave, decor: decorate(spec, terrain.samples) };
 }
 
-/** The hashes of each older cave's lamps, props and feature lights, before `lampSpacing` and `dressing` were. */
-const BEFORE: Record<string, { lamps: string; props: string; lights: string }> = {
-  hollow: { lamps: 'b223ee1111e3ba42', props: '4f53cda18c2baa0c', lights: '4f53cda18c2baa0c' },
-  'south-gallery': { lamps: '6408a4c01e878d6d', props: '50413f73bfddcd04', lights: 'be28bef12336d74b' },
-  'east-gallery': { lamps: 'f12c55dd06060b18', props: 'a9bc837bf4ccad22', lights: 'f90599e7df37de9c' },
-  'north-vault': { lamps: '55525ed84019e737', props: '1e09d833242ca867', lights: 'bf6e6dad6e03d8c5' },
-  'west-gallery': { lamps: 'c11b4faa2df5f69a', props: '522fcf7938908fe5', lights: 'e049346c45bae9cd' },
+/** The hashes of the lamps, props and feature lights of each cave that asks for neither, as they were approved. */
+const APPROVED: Record<string, { lamps: string; props: string; lights: string }> = {
+  hollow: { lamps: '78420b42146ef453', props: '4f53cda18c2baa0c', lights: '4f53cda18c2baa0c' },
+  'south-gallery': { lamps: 'a8ec7f859696c83c', props: 'a8eae8c9eb2883dc', lights: 'c00a27a3f0b40ea1' },
+  'east-gallery': { lamps: '9b63304f3058fb6f', props: '4a42ab47e7fe39a6', lights: '97a47eb855a43026' },
+  'north-vault': { lamps: 'cf790dd90253ed17', props: '94ea02ba21bfdf11', lights: '5dc381113f98a496' },
+  'west-gallery': { lamps: 'd005288920a2b396', props: '792fd267273d9db4', lights: 'e488b8d0ab9d2687' },
 };
 
-describe('every cave placed before the Warrens', () => {
-  for (const [id, want] of Object.entries(BEFORE)) {
-    // the West Gallery gained a way out in Phase 5, and no lamp, prop or light stands on or by a cutting: it is held as it
-    // stood before, with the way out taken off, so that the way out is the only thing that moved it
-    it(`${id} has the very same lamps, props and feature lights${id === 'west-gallery' ? ', the way out aside' : ''}`, () => {
-      const spec = specOf(id);
-      const { cave, decor } = dressed(id === 'west-gallery' ? { ...spec, exit: null } : spec);
+describe('every cave that asks for no less of either', () => {
+  for (const [id, want] of Object.entries(APPROVED)) {
+    it(`${id} has the very same lamps, props and feature lights`, () => {
+      const { cave, decor } = dressed(specOf(id));
       expect({ lamps: digest(cave.lamps), props: digest(decor.props), lights: digest(decor.lights) }).toEqual(want);
     });
   }

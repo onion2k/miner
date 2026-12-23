@@ -52,8 +52,10 @@ const tip: Controls = { scoop: 'tip' };
 const TRAVEL = Math.ceil(LIFT_TIME * 60) + 4;
 const BUCKET: DozerSpec = { ...PLAYER_SPEC, bladeWidth: 9, bucket: true };
 
-/** Open floor in the Hollow, clear of its heaps and of its hole, facing east. */
-const SPOT = { x: -20, y: -26, yaw: 0 };
+/** Open floor in the Hollow, clear of its hole, facing north up the longest run of it. */
+const SPOT = { x: -24, y: -28, yaw: Math.PI / 2 };
+/** Open floor west of the Hollow's hole, facing it. */
+const BEFORE_THE_HOLE = { x: -24, y: 0, yaw: 0 };
 
 /**
  * A game in the Hollow with the scoop of `size`, the dozer at `at`, stopped, and the cave's own barrels and
@@ -63,11 +65,20 @@ const SPOT = { x: -20, y: -26, yaw: 0 };
 function scene(size = 2, patch: Partial<Save> = {}, events: GameEvents = {}, at = SPOT): Game {
   const game = gameIn('hollow', { scoop: size, ...patch }, events);
   const { world, stock } = game;
+  const cleared: [number, number][] = [];
   for (let i = 0; i < world.count; i++) {
     if (!world.alive[i]) continue;
     if (world.kind[i] === BARREL_KIND) stock.removeBarrel(i);
     else if (world.kind[i] === GEODE_KIND) stock.removeGeode(i);
+    // and whatever of the west heap lies in the run north of the spot, so that the bucket meets only what a test lays
+    else if (Math.abs(world.x[i] - SPOT.x) < 12 && world.y[i] > SPOT.y - 6 && world.y[i] < SPOT.y + 50) {
+      stock.collect(world.kind[i], i);
+      world.remove(i);
+      cleared.push([world.x[i], world.y[i]]);
+    }
   }
+  // what is left at the edge lay against what went, and would sleep on in the air: the game wakes it, and so does this
+  for (const [x, y] of cleared) world.wakeNear(x, y, 2);
   Object.assign(game.dozer, { ...at, speed: 0, yawRate: 0 });
   return game;
 }
@@ -438,7 +449,7 @@ describe('the scoop in the game (criteria 2 to 7)', () => {
         2,
         {},
         { tipped: (n) => log.push(`tipped ${n}`), scooped: (n) => log.push(`scooped ${n}`) },
-        { x: 0, y: -22, yaw: Math.PI / 2 },
+        BEFORE_THE_HOLE,
       );
       const hole = game.cave.holes[0];
       const laid = coinsInBucket(game, 3, 4);
@@ -505,10 +516,13 @@ describe('the scoop in the game (criteria 2 to 7)', () => {
     const held = game.scoop.held.slice();
     Object.assign(game.dozer, { speed: 6 });
     game.scoop.tip(game.dozer);
+    const { yaw } = game.dozer;
+    const forwards = (g: Game, i: number) => g.world.vx[i] * Math.cos(yaw) + g.world.vy[i] * Math.sin(yaw);
+    const sideways = (g: Game, i: number) => g.world.vy[i] * Math.cos(yaw) - g.world.vx[i] * Math.sin(yaw);
     for (const i of held) {
       expect(game.world.carried[i]).toBe(0);
-      expect(game.world.vx[i], 'at the dozer’s speed and more').toBeCloseTo(6 + TIP_EXTRA, 5);
-      expect(game.world.vy[i]).toBeCloseTo(0, 5);
+      expect(forwards(game, i), 'at the dozer’s speed and more').toBeCloseTo(6 + TIP_EXTRA, 5);
+      expect(sideways(game, i)).toBeCloseTo(0, 5);
     }
     const back = scene(2);
     coinsInBucket(back, 2, 3);
@@ -516,7 +530,7 @@ describe('the scoop in the game (criteria 2 to 7)', () => {
     const there = back.scoop.held.slice();
     Object.assign(back.dozer, { speed: -5 });
     back.scoop.tip(back.dozer);
-    for (const i of there) expect(back.world.vx[i], 'ahead, not behind').toBeCloseTo(TIP_EXTRA, 5);
+    for (const i of there) expect(forwards(back, i), 'ahead, not behind').toBeCloseTo(TIP_EXTRA, 5);
   });
 
   it('rises and comes down in game time; tipping with nothing in it, or while it is down, only brings it down', () => {
@@ -562,7 +576,7 @@ describe('the scoop in the game (criteria 2 to 7)', () => {
 
 describe('the scoop’s edge cases', () => {
   it('the hole: carried over it, nothing falls in; lowered at its lip, what is in the bucket goes down', () => {
-    const game = scene(2, {}, {}, { x: 0, y: -24, yaw: Math.PI / 2 });
+    const game = scene(2, {}, {}, BEFORE_THE_HOLE);
     coinsInBucket(game, 3, 3);
     play(game, 1, still, lift);
     const n = game.scoop.held.length;
@@ -576,7 +590,7 @@ describe('the scoop’s edge cases', () => {
     expect(game.scoop.held).toHaveLength(n);
     expect(checkInvariants(game)).toEqual([]);
     // back at the lip, the bucket over the hole, and lowered: its floor is no floor there
-    Object.assign(game.dozer, { x: hole.x, y: hole.y - hole.radius - BLADE_AT - 0.5, yaw: Math.PI / 2, speed: 0 });
+    Object.assign(game.dozer, { x: hole.x - hole.radius - BLADE_AT - 0.5, y: hole.y, yaw: 0, speed: 0 });
     play(game, 1, still, lift);
     play(game, TRAVEL + 240, still);
     expect(game.scoop.held).toEqual([]);
@@ -789,7 +803,8 @@ describe('the scoop’s edge cases', () => {
         game.step(DT, forward);
         expect(inRock(), `frame ${f}`).toEqual([]);
       }
-      expect(game.dozer.x, 'got to the wall').toBeLessThan(-40);
+      const nose = game.nav.tileOf(...ahead(game, BLADE_AT + BUCKET_DEEP + 1));
+      expect(game.world.solid[nose], 'got to the wall').toBe(1);
       play(game, 1, forward, how);
       for (let f = 0; f < 240; f++) {
         game.step(DT, still);

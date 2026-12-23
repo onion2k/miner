@@ -13,7 +13,7 @@ import type { Economy } from './economy';
 import { KIND_VALUE } from './physics';
 import { figure } from './figure';
 import type { Stock } from './stock';
-import { stashBehind } from './walls';
+import { roomWalls } from './rooms';
 
 /** Whether a kind of find is there to be found in a cave: none in it, found, or still to find. */
 export type Found = 'none' | 'found' | 'left';
@@ -90,19 +90,21 @@ export function rowOf(game: Played): Row {
   const total = held(spec);
   const secrets: Found = !spec.secrets.length ? 'none' : save.secrets.every(Boolean) ? 'found' : 'left';
   const walls: Found = !spec.walls.length ? 'none' : save.walls.every(Boolean) ? 'found' : 'left';
-  // a side room is reached through the wall that stands in front of it, and found when that wall is down
-  const behindWall = spec.stashes.map((stash) =>
-    spec.walls.some((_, w) => !save.walls[w] && stashBehind(cave, w) === stash),
-  );
-  const sideRoom: Found = !spec.stashes.length ? 'none' : behindWall.some(Boolean) ? 'left' : 'found';
+  // a side room is reached through any of the walls that stand in front of it, and found once one of them is down
+  const shut = spec.stashes.map((_, k) => roomWalls(cave, k).every((w) => !save.walls[w]));
+  const sideRoom: Found = !spec.stashes.length ? 'none' : shut.some(Boolean) ? 'left' : 'found';
   const geodes = { cracked: Math.min(save.cracked, spec.geodes?.count ?? 0), of: spec.geodes?.count ?? 0 };
+  // the last cave's vein runs coins in without end. Any other has no more to give than it holds, though a cave begun
+  // again from an old save counts what had been paid of its toll over and above the full cave it now is
+  const vein = economy.isLast() && save.done;
+  const taken = vein ? save.taken : Math.max(0, Math.min(save.taken, total - save.drained));
   const row: Row = {
     cave: spec.id,
     held: total,
-    taken: save.taken,
+    taken,
     toll: save.toll,
     drained: save.drained,
-    left: Math.max(0, total - save.taken - save.drained),
+    left: Math.max(0, total - taken - save.drained),
     finds: { chamber: secrets, sideRoom, wall: walls, geodes },
     marks: {
       clean: save.drained === 0,
@@ -110,7 +112,7 @@ export function rowOf(game: Played): Row {
       everyFind: secrets !== 'left' && walls !== 'left' && geodes.cracked >= geodes.of,
     },
   };
-  if (economy.isLast() && save.done) row.vein = true;
+  if (vein) row.vein = true;
   return row;
 }
 
@@ -162,10 +164,19 @@ export function validRows(raw: unknown, run: readonly CaveSpec[]): Row[] {
 /** Where a row's cave is in the run, from 0. */
 export const cavePlace = (run: readonly CaveSpec[], row: { cave: string }) => run.findIndex((c) => c.id === row.cave);
 
-/** What the run has brought out so far, of what it holds: "brought out 12,340 of 68,850". */
+/**
+ * What the run has brought out so far, of what it holds: "brought out 12,340 of 68,850". A cave left held what its row
+ * says, which for one left before the caves were drawn again is less than it would hold now.
+ */
 export function runLine(economy: Economy, game: Played): string {
-  const done = economy.save.ledger.reduce((n, r) => n + r.taken, 0);
-  return `brought out ${figure(done + rowOf(game).taken)} of ${figure(runHeld(economy.run))}`;
+  const { ledger } = economy.save;
+  const now = rowOf(game);
+  const done = ledger.reduce((n, r) => n + r.taken, 0);
+  const all = economy.run.reduce(
+    (n, spec) => n + ((spec.id !== now.cave && ledger.find((r) => r.cave === spec.id)?.held) || held(spec)),
+    0,
+  );
+  return `brought out ${figure(done + now.taken)} of ${figure(all)}`;
 }
 
 // ---- what is shown ----

@@ -7,6 +7,7 @@
  */
 import { expect, type Page } from '@playwright/test';
 import type { PushminerApi } from '../src/debug';
+import { LAYOUT } from '../src/layout';
 import type { Row } from '../src/ledger';
 
 declare global {
@@ -66,13 +67,14 @@ export function watch(page: Page): string[] {
  * and the same every run; leave it out to measure. `seed` makes chance the
  * same from before the game is built, heaps and all, for a test that wants
  * the same cave every run, and `paused` stops it before a frame of its own
- * has run, so everything after is the test's own stepping.
+ * has run, so everything after is the test's own stepping. `raw` is a save as it was written, for one of an
+ * older shape: nothing is added to it.
  */
 export async function start(
   page: Page,
-  options: { save?: SaveSetup; coins?: number | null; seed?: number; paused?: boolean } = {},
+  options: { save?: SaveSetup; raw?: string; coins?: number | null; seed?: number; paused?: boolean } = {},
 ) {
-  const { save, coins = 3, seed, paused: startPaused } = options;
+  const { save, raw, coins = 3, seed, paused: startPaused } = options;
   // chance from a seed before the page's own scripts run, so even where the heaps are is the same every run
   if (seed !== undefined)
     await page.addInitScript((n) => {
@@ -82,15 +84,14 @@ export async function start(
         return s / 4294967296;
       };
     }, seed);
-  if (save)
-    await page.addInitScript(
-      (s) => {
-        if (sessionStorage.getItem('pushminer-test-seeded')) return;
-        localStorage.setItem('pushminer-save-v1', JSON.stringify(s));
-        sessionStorage.setItem('pushminer-test-seeded', '1');
-      },
-      { toll: PAID, ...save },
-    );
+  // of the caves as they are drawn now: a save that does not say so would have its cave begun again
+  const written = raw ?? (save ? JSON.stringify({ toll: PAID, layout: LAYOUT, ...save }) : null);
+  if (written !== null)
+    await page.addInitScript((s) => {
+      if (sessionStorage.getItem('pushminer-test-seeded')) return;
+      localStorage.setItem('pushminer-save-v1', s);
+      sessionStorage.setItem('pushminer-test-seeded', '1');
+    }, written);
   const query = new URLSearchParams();
   if (coins !== null) query.set('coins', String(coins));
   if (startPaused) query.set('paused', '1');

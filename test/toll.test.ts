@@ -14,15 +14,18 @@ import { opensOnTheLastCoin, told } from './current-helpers';
 const DT = 1 / 60;
 const still = { throttle: 0, steer: 0 };
 
-/** The sum of every toll in the run, which the plan names: 1,000, 1,200, 1,500, 1,800, 1,900 and 2,200. */
+/** The toll of every cave with a way out, which the plan puts at about 13,700 in all. */
 const TOLLS = {
-  hollow: 1000,
-  'south-gallery': 1200,
-  'east-gallery': 1500,
-  'north-vault': 1800,
-  warrens: 1900,
-  'west-gallery': 2200,
+  hollow: 1800,
+  'south-gallery': 2000,
+  'east-gallery': 2100,
+  'north-vault': 2600,
+  warrens: 2400,
+  'west-gallery': 2800,
 };
+
+/** The Hollow's toll, which most of what follows is played against: it is paid by twice as much banked. */
+const DUE = tollOf(specOf('hollow'));
 
 /** `n` coins still in the cave's heaps, set down at the hole, a few to a spot so that they fall and are banked. */
 function sendCoins(game: Game, n: number) {
@@ -76,7 +79,7 @@ describe('what each cave owes (criterion 4)', () => {
       expect(Math.abs(tollOf(spec) - worth * 0.4), `${spec.id} to the nearest hundred`).toBeLessThanOrEqual(50);
     }
     expect(Object.fromEntries(RUN.filter((s) => s.exit).map((s) => [s.id, tollOf(s)]))).toEqual(TOLLS);
-    expect(RUN.reduce((n, s) => n + tollOf(s), 0)).toBe(9_600);
+    expect(RUN.reduce((n, s) => n + tollOf(s), 0)).toBe(13_700);
     expect(tollOf(RUN[RUN.length - 1])).toBe(0);
   });
 });
@@ -84,7 +87,7 @@ describe('what each cave owes (criterion 4)', () => {
 describe('the toll takes half of every coin (criterion 1)', () => {
   it('splits a deposit in two, the odd coin to the toll on the even and the bank on the odd, so single coins alternate', () => {
     const e = newEconomy(saveIn('hollow', { toll: 0 }));
-    expect(e.owed()).toBe(1000);
+    expect(e.owed()).toBe(DUE);
     const seen = () => [e.save.toll, e.bank, e.save.banked];
     e.deposit(1);
     expect(seen(), 'the first coin is the toll’s').toEqual([1, 0, 1]);
@@ -121,22 +124,22 @@ describe('the toll takes half of every coin (criterion 1)', () => {
     }
   });
 
-  it('does it in the game: of the first 2,000 banked in the Hollow, 1,000 go to the toll and 1,000 to the bank, coin about', () => {
+  it('does it in the game: of twice the toll banked in the Hollow, half goes to the toll and half to the bank, coin about', () => {
     withSeed(11, () => {
       const game = gameIn('hollow', { toll: 0 });
       const { save } = game.economy;
-      expect(bankCoins(game, 1998), 'all banked').toBe(true);
-      expect([save.toll, game.economy.bank]).toEqual([999, 999]);
+      expect(bankCoins(game, 2 * DUE - 2), 'all banked').toBe(true);
+      expect([save.toll, game.economy.bank]).toEqual([DUE - 1, DUE - 1]);
       expect(save.open, 'one coin short of the toll').toBe(false);
       sendCoins(game, 1);
-      expect(until(game, () => save.banked === 1999)).toBe(true);
-      expect([save.toll, game.economy.bank], 'the toll is paid by the coin it was owed').toEqual([1000, 999]);
+      expect(until(game, () => save.banked === 2 * DUE - 1)).toBe(true);
+      expect([save.toll, game.economy.bank], 'the toll is paid by the coin it was owed').toEqual([DUE, DUE - 1]);
       expect(save.open).toBe(true);
       sendCoins(game, 1);
-      expect(until(game, () => save.banked === 2000)).toBe(true);
-      expect([save.toll, game.economy.bank], 'and of 2,000, half and half').toEqual([1000, 1000]);
+      expect(until(game, () => save.banked === 2 * DUE)).toBe(true);
+      expect([save.toll, game.economy.bank], 'and of twice the toll, half and half').toEqual([DUE, DUE]);
       game.economy.deposit(1);
-      expect(game.economy.bank, 'past the toll every coin is the bank’s').toBe(1001);
+      expect(game.economy.bank, 'past the toll every coin is the bank’s').toBe(DUE + 1);
       expect(checkInvariants(game)).toEqual([]);
     });
   });
@@ -147,13 +150,13 @@ describe('the toll opens the way out (criterion 2)', () => {
     withSeed(12, () => {
       const { events, named } = told();
       const game = gameIn('hollow', { toll: 0 }, events);
-      expect(bankCoins(game, 1998), 'all banked').toBe(true);
+      expect(bankCoins(game, 2 * DUE - 2), 'all banked').toBe(true);
       expect(game.economy.save.open).toBe(false);
       expect(named('tollPaid')).toHaveLength(0);
       sendCoins(game, 1);
       // a step at a time, and the first in which the haul has moved is the one in which the way out is open
-      for (let f = 0; f < 3600 && game.economy.save.banked < 1999; f++) game.step(DT, still);
-      expect(game.economy.save.banked).toBeGreaterThanOrEqual(1999);
+      for (let f = 0; f < 3600 && game.economy.save.banked < 2 * DUE - 1; f++) game.step(DT, still);
+      expect(game.economy.save.banked).toBeGreaterThanOrEqual(2 * DUE - 1);
       expect(game.economy.save.open, 'open on that very step').toBe(true);
       expect(named('tollPaid'), 'told of once').toHaveLength(1);
       expect(named('exitOpened')).toHaveLength(1);
@@ -173,11 +176,11 @@ describe('the toll opens the way out (criterion 2)', () => {
   it('is told of again by a game on a save part paid, which pays the rest', () => {
     withSeed(13, () => {
       const { events, named } = told();
-      const game = gameIn('hollow', { toll: 998 }, events);
+      const game = gameIn('hollow', { toll: DUE - 2 }, events);
       sendCoins(game, 4);
       until(game, () => game.economy.save.open);
       expect(named('tollPaid')).toHaveLength(1);
-      expect(game.economy.save.toll).toBe(1000);
+      expect(game.economy.save.toll).toBe(DUE);
     });
   });
 
@@ -203,9 +206,9 @@ describe('the toll, case by case', () => {
   });
 
   it('pays exactly and banks the rest when a deposit is more than is owed', () => {
-    const e = newEconomy(saveIn('hollow', { toll: 900 }));
+    const e = newEconomy(saveIn('hollow', { toll: DUE - 100 }));
     e.deposit(250);
-    expect(e.save.toll, 'exactly the toll, and no more: half would have been 125').toBe(1000);
+    expect(e.save.toll, 'exactly the toll, and no more: half would have been 125').toBe(DUE);
     expect(e.bank, 'and the rest is the player’s').toBe(150);
     expect(e.save.banked).toBe(250);
     expect(e.owed()).toBe(0);
@@ -216,27 +219,27 @@ describe('the toll, case by case', () => {
     const a = new Economy(store, RUN);
     a.deposit(640);
     const b = new Economy(memoryStore(store.json), RUN);
-    expect([b.save.toll, b.bank, b.save.banked, b.owed()]).toEqual([320, 320, 640, 680]);
-    b.deposit(1400);
-    expect([b.save.toll, b.bank, b.owed()]).toEqual([1000, 320 + 720, 0]);
+    expect([b.save.toll, b.bank, b.save.banked, b.owed()]).toEqual([320, 320, 640, DUE - 320]);
+    b.deposit(3000);
+    expect([b.save.toll, b.bank, b.owed()]).toEqual([DUE, 320 + 3000 - (DUE - 320), 0]);
   });
 
   it('is owed afresh by the next cave when this one is left with its toll paid', () => {
     const e = newEconomy(saveIn('hollow', { toll: 0 }));
-    e.deposit(2100);
+    e.deposit(2 * DUE + 100);
     e.open();
     expect(e.owed()).toBe(0);
     e.moveOn(leavingRow(e));
     expect(e.save.cave).toBe('south-gallery');
-    expect([e.save.toll, e.owed(), e.tollDue()]).toEqual([0, 1200, 1200]);
-    expect(e.bank, 'what the hollow left over is the player’s, and goes on').toBe(1100);
+    expect([e.save.toll, e.owed(), e.tollDue()]).toEqual([0, TOLLS['south-gallery'], TOLLS['south-gallery']]);
+    expect(e.bank, 'what the hollow left over is the player’s, and goes on').toBe(DUE + 100);
   });
 
   it('is owed by the cave `travel` arrives in, whatever was paid in the one it left', () => {
     const e = newEconomy(saveIn('hollow'));
     expect(e.owed()).toBe(0);
     e.travel('north-vault');
-    expect([e.save.toll, e.owed()]).toEqual([0, 1800]);
+    expect([e.save.toll, e.owed()]).toEqual([0, TOLLS['north-vault']]);
     e.travel('deep');
     expect([e.save.toll, e.owed()]).toEqual([0, 0]);
   });
@@ -279,7 +282,7 @@ describe('the toll, case by case', () => {
 
   it('is held to its range when a save is read: not past the toll, and not a number that is not one', () => {
     const toll = (v: unknown) => newEconomy(JSON.stringify({ ...JSON.parse(saveIn('hollow')), toll: v })).save.toll;
-    expect(toll(1e9), 'more than any toll is the cave’s whole').toBe(1000);
+    expect(toll(1e9), 'more than any toll is the cave’s whole').toBe(DUE);
     expect(toll(900)).toBe(900);
     expect(toll(-5), 'a number below nought is nothing paid').toBe(0);
     expect(toll('lots'), 'what is not a number is read as from before the toll').toBe(0);
@@ -289,8 +292,9 @@ describe('the toll, case by case', () => {
   it('counts a way out open as a toll paid, in a save from before there was one', () => {
     const old = JSON.parse(saveIn('east-gallery', { open: true, bank: 321 })) as Record<string, unknown>;
     delete old.toll;
+    delete old.layout;
     const e = newEconomy(JSON.stringify(old));
-    expect(e.save.toll).toBe(1500);
+    expect(e.save.toll).toBe(TOLLS['east-gallery']);
     expect(e.owed()).toBe(0);
     expect(e.bank, 'and nothing taken back').toBe(321);
   });
@@ -299,10 +303,11 @@ describe('the toll, case by case', () => {
     const old = (left: number[][] | undefined, cave = 'hollow') => {
       const s = JSON.parse(saveIn(cave, { bank: 77 })) as Record<string, unknown>;
       delete s.toll;
+      delete s.layout;
       if (left) s.left = left;
       return newEconomy(JSON.stringify(s));
     };
-    // 2,500 in the hollow: with 1,000 lying 1,500 has gone, and half of it is 750; with 1,800 lying 700 has, and half is 350
+    // 2,500 in the hollow as it was drawn then, and a toll of 1,000: with 1,000 lying 1,500 has gone, and half of it is 750; with 1,800 lying 700 has, and half is 350
     expect(old([[1000]]).save.toll).toBe(750);
     expect(old([[1800]]).save.toll).toBe(350);
     expect(old([[0]]).save.toll, 'all gone: half of 2,500 is past the toll of 1,000, which is all of it').toBe(1000);
@@ -319,8 +324,8 @@ describe('the rules that hold of it', () => {
     const game = gameIn('hollow', { toll: 0 });
     for (let f = 0; f < 10; f++) game.step(DT, still);
     expect(checkInvariants(game)).toEqual([]);
-    game.economy.save.toll = 1001;
-    expect(checkInvariants(game).join('\n')).toContain('the toll: 1001 of 1000');
+    game.economy.save.toll = DUE + 1;
+    expect(checkInvariants(game).join('\n')).toContain(`the toll: ${DUE + 1} of ${DUE}`);
     game.economy.save.toll = Number.NaN;
     expect(checkInvariants(game).join('\n')).toContain('the toll');
     game.economy.save.toll = -1;
@@ -331,8 +336,8 @@ describe('the rules that hold of it', () => {
     const game = gameIn('hollow', { toll: 0 });
     game.step(DT, still);
     // paid behind the game's back, as a bug that missed it would: nothing has opened the way out
-    game.economy.deposit(2000);
-    expect(checkInvariants(game).join('\n')).toContain('the toll is paid (1000 of 1000) and the way out is shut');
+    game.economy.deposit(2 * DUE);
+    expect(checkInvariants(game).join('\n')).toContain(`the toll is paid (${DUE} of ${DUE}) and the way out is shut`);
     game.step(DT, still);
     expect(game.economy.save.open, 'the next step opens it').toBe(true);
     expect(checkInvariants(game)).toEqual([]);

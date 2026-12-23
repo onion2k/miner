@@ -91,11 +91,18 @@ export function wallTiles(cave: Cave, w: number): [number, number][] {
   return out;
 }
 
-/** The side room a wall stands in front of, if it stands in front of one. */
+/**
+ * The side room a wall stands in front of, if it stands in front of one: the one whose passage it stands across. A room
+ * with no passage said of it is told by being near.
+ */
 export function stashBehind(cave: Cave, w: number): Stash | undefined {
   const { walls, stashes } = cave.spec;
   const [x0, y0, x1, y1] = walls[w].tiles;
-  return stashes.find((st) => Math.hypot((x0 + x1) / 2 - st.at[0], (y0 + y1) / 2 - st.at[1]) < 12);
+  return stashes.find(({ corridor: c, at }) =>
+    c
+      ? x0 >= c[0] && y0 >= c[1] && x1 <= c[2] && y1 <= c[3]
+      : Math.hypot((x0 + x1) / 2 - at[0], (y0 + y1) / 2 - at[1]) < 12,
+  );
 }
 
 /** A brick of a wall still standing, as it is to be drawn. */

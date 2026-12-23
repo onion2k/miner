@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BLADE,
   Economy,
+  LAYOUT,
   SCOOP,
   SCOOP_SIZES,
   WALL_STRENGTH,
@@ -34,6 +35,7 @@ describe('travelling to a cave, for the page’s gates', () => {
   it('puts the save in any cave of the run afresh, keeping what the player carries', () => {
     const e = newEconomy();
     e.deposit(700);
+    const engine = e.offers().find((o) => o.id === 'engine')!.cost;
     e.buy('engine');
     e.save.lampsBroken.push(3);
     e.travel('warrens');
@@ -43,7 +45,7 @@ describe('travelling to a cave, for the page’s gates', () => {
     expect(e.save.lampsBroken).toEqual([]);
     expect(e.save.secrets).toHaveLength(specOf('warrens').secrets.length);
     expect(e.save.engine, 'the engine goes on').toBe(1);
-    expect(e.bank).toBe(650);
+    expect(e.bank).toBe(700 - engine);
     // and back to the first, which is the same as any other
     e.travel('hollow');
     expect(e.index()).toBe(0);
@@ -148,6 +150,7 @@ describe('the economy', () => {
     store.set(
       KEY,
       JSON.stringify({
+        layout: LAYOUT,
         bank: -5,
         engine: 99,
         blade: 'lots',
@@ -514,8 +517,10 @@ describe('the scoop in the workshop', () => {
     e.deposit(SCOOP[1].cost);
     e.buy('scoop');
     expect(heard).toEqual(['scoop']);
-    // the workshop came to 17,280 before the scoop, and its prices are in the sum now
-    expect(workshopTotal(RUN)).toBe(17_280 + SCOOP.reduce((n, s) => n + s.cost, 0));
+    // every engine, blade and magnet, every drone and belt, came to 17,830 and the scoops to 3,700 before the caves held
+    // twice the coins, and every price has doubled with them
+    expect(workshopTotal(RUN)).toBe(2 * (17_830 + 3_700));
+    expect(SCOOP.reduce((n, s) => n + s.cost, 0)).toBe(2 * 3_700);
   });
 
   it('loads from a save made before it with a blade, and keeps the scoop a save has, fitted if the save says so or says nothing', () => {
@@ -536,5 +541,59 @@ describe('the scoop in the workshop', () => {
       const e = new Economy(memoryStore(JSON.stringify({ scoop: 1, fitted: nonsense })), RUN);
       expect(e.save.fitted, JSON.stringify(nonsense)).toBe('blade');
     }
+  });
+});
+
+describe('what things cost, with twice the coins in the caves (criterion 8)', () => {
+  /** What each step of a thing costs in the workshop, bought one after another with money to spare. */
+  const paid = (e: Economy, id: string) => {
+    const out: number[] = [];
+    for (;;) {
+      const offer = [...e.offers(), ...e.cosmetics()].find((o) => o.id === id);
+      if (!offer || !e.buy(id)) return out;
+      out.push(offer.cost);
+    }
+  };
+
+  it('asks twice what it did for every engine, blade, scoop, magnet, drone, paint and fitting', () => {
+    const e = new Economy(memoryStore(), RUN);
+    e.grant(1e6);
+    const was: Record<string, number[]> = {
+      engine: [50, 150, 400, 900, 1800],
+      blade: [80, 300, 800],
+      scoop: [600, 1100, 2000],
+      magnet: [100, 300, 700, 1400, 2600],
+      drone: [600, 1200, 2200],
+      'paint:red': [150],
+      'paint:blue': [150],
+      'paint:mint': [200],
+      'paint:pink': [200],
+      'paint:black': [300],
+      'paint:chrome': [800],
+      horn: [80],
+      flag: [120],
+      'body:spider': [800],
+    };
+    for (const [id, prices] of Object.entries(was)) expect(paid(e, id), id).toEqual(prices.map((price) => price * 2));
+  });
+
+  it('asks twice what it did for every belt, the Warrens’ with them', () => {
+    const e = new Economy(memoryStore(), RUN);
+    e.grant(1e6);
+    const costs: Record<string, number> = {};
+    for (const spec of RUN) {
+      e.travel(spec.id);
+      for (const belt of spec.belts) [costs[belt.id]] = paid(e, `belt:${belt.id}`);
+    }
+    expect(costs).toEqual({
+      'south-belt': 500,
+      'east-belt': 800,
+      'east-belt-bottom': 900,
+      'north-belt': 1000,
+      'warrens-belt': 1100,
+      'west-belt': 1200,
+      'deep-belt-north': 1400,
+      'deep-belt-south': 1600,
+    });
   });
 });

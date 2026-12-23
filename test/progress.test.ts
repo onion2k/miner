@@ -21,13 +21,13 @@ describe('the progress line', () => {
   });
 
   it('says how much of the toll is paid while one is owed, with a comma at the thousands', () => {
-    expect(progressText(at(0, false, false, 640), 0.2)).toBe('The Hollow: toll 640 of 1,000');
-    expect(progressText(at(0, false, false, 0), 0)).toBe('The Hollow: toll 0 of 1,000');
-    expect(progressText(at(2, false, false, 1234), 0.3)).toBe('East Gallery: toll 1,234 of 1,500');
+    expect(progressText(at(0, false, false, 640), 0.2)).toBe('The Hollow: toll 640 of 1,800');
+    expect(progressText(at(0, false, false, 0), 0)).toBe('The Hollow: toll 0 of 1,800');
+    expect(progressText(at(2, false, false, 1234), 0.3)).toBe('East Gallery: toll 1,234 of 2,100');
   });
 
   it('goes back to the share once the way out is open, whether the toll was paid or not', () => {
-    expect(progressText(at(0, true, false, 1000), 0.7)).toBe('The Hollow: 70% banked · the way out is open');
+    expect(progressText(at(0, true, false, 1800), 0.7)).toBe('The Hollow: 70% banked · the way out is open');
     expect(progressText(at(0, true, false, 100), 0.95)).toBe('The Hollow: 95% banked · the way out is open');
   });
 

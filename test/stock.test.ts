@@ -131,9 +131,9 @@ describe('the stock', () => {
     const fresh1 = fresh();
     const placed = new Stock(cave, fresh1, CAPACITY, cave.barrels);
     placed.restore(nothingSaved({ barrels: null }));
-    expect(barrelsIn(fresh1)).toHaveLength(spec.barrels);
+    expect(barrelsIn(fresh1)).toHaveLength(spec.barrels.length);
     const record = placed.barrelRecord();
-    expect(record).toHaveLength(spec.barrels * 3);
+    expect(record).toHaveLength(spec.barrels.length * 3);
     // put back from what was saved, not from where they start
     const fresh2 = fresh();
     const again = new Stock(cave, fresh2, CAPACITY, cave.barrels);

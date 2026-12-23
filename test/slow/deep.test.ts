@@ -4,12 +4,11 @@
  * finished. Each plays a cave for seconds, so they are in the full check; what can be read off the content is in
  * `../deep.test.ts`.
  */
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { arrival, buildCave } from '../../src/cave';
 import { Economy, memoryStore } from '../../src/economy';
-import { Game, SETTLE_STEPS } from '../../src/game';
+import { Game } from '../../src/game';
 import { checkInvariants } from '../../src/invariants';
 import { BAR } from '../../src/physics';
 import { onward } from '../../scripts/run';
@@ -155,45 +154,22 @@ describe('saves from the West Gallery, from before it had a way out', () => {
   });
 });
 
-describe('the Deep’s heaps, settled in fewer steps', () => {
-  /** The Deep's game from a seed, its heaps let fall for `settle` steps, and then played still for `frames`: where every body is, hashed. */
-  function atRest(settle: number, frames: number) {
-    return withSeed(31, () => {
-      const economy = newEconomy(saveIn('deep'));
-      const game = new Game(economy, buildCave({ ...deep, settle }));
+describe('the Deep’s heaps, laid', () => {
+  it('are at rest as the screen comes up, and stay where they were laid', () => {
+    withSeed(31, () => {
+      const game = new Game(newEconomy(saveIn('deep')), buildCave(deep));
+      const { world } = game;
       const awake = () => {
         let n = 0;
-        for (let i = 0; i < game.world.count; i++) if (game.world.alive[i] && !game.world.asleep[i]) n++;
+        for (let i = 0; i < world.count; i++) if (world.alive[i] && !world.asleep[i]) n++;
         return n;
       };
-      const awakeAtSwap = awake();
-      for (let f = 0; f < frames; f++) game.step(DT, still);
-      const { world } = game;
-      const xs = [
-        ...world.x.subarray(0, world.count),
-        ...world.y.subarray(0, world.count),
-        ...world.z.subarray(0, world.count),
-      ];
-      return {
-        awakeAtSwap,
-        awakeAfter: awake(),
-        hash: createHash('sha256').update(JSON.stringify(xs)).digest('hex').slice(0, 16),
-      };
+      expect(awake(), 'nothing still moving when the swap is over').toBe(0);
+      const was = [...world.z.subarray(0, world.count)];
+      for (let f = 0; f < 900; f++) game.step(DT, still);
+      expect(awake()).toBe(0);
+      expect([...world.z.subarray(0, world.count)]).toEqual(was);
     });
-  }
-
-  it('asks fewer steps than the rest of the run, which keep the usual number', () => {
-    expect(deep.settle).toBeLessThan(SETTLE_STEPS);
-    for (const c of RUN.filter((c) => c.id !== 'deep')) expect(c.settle, `${c.id} settles as it did`).toBeUndefined();
-  });
-
-  it('leaves every heap where it would lie after the usual number: the rest of the settling is done in the frames after', () => {
-    const usual = atRest(SETTLE_STEPS, 900);
-    const fewer = atRest(deep.settle!, 900);
-    expect(fewer.awakeAtSwap, 'more still moving when the swap is over').toBeGreaterThan(usual.awakeAtSwap);
-    expect(fewer.awakeAfter, 'and none a few seconds on').toBe(0);
-    expect(usual.awakeAfter).toBe(0);
-    expect(fewer.hash, 'at rest, the same heaps').toBe(usual.hash);
   });
 });
 

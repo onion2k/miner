@@ -9,17 +9,19 @@
  */
 import {
   TILE,
-  chamberCentre,
   stashCentre,
   tileCentre,
   type BarrelSpot,
   type Cave,
   type CaveSpec,
   type GemKind,
+  type Grid,
   type Heap,
 } from './cave';
 import { caveStock, sourcesOf, type Sources } from './economy';
 import { BARREL_KIND, BRICK_KIND, GEODE_KIND, KINDS, KIND_RADIUS, KIND_VALUE, type World } from './physics';
+import { layPile, type Taken } from './pile';
+import { chamberPile, inChamber, roomPiles } from './rooms';
 
 /**
  * Room the vein and the cracking floors have in a cave, in bodies, once the game is done: they stop adding
@@ -69,9 +71,9 @@ export function capacityOf(spec: CaveSpec): Capacity {
   }, 0);
   const kinds = [0, ...VEIN_GEMS.slice(1).map((room, k) => gems[k + 1] + room)];
   kinds[BRICK_KIND] = spec.walls.length ? bricks + BRICK_SPARE : 0;
-  kinds[BARREL_KIND] = spec.barrels + BARREL_SPARE;
+  kinds[BARREL_KIND] = spec.barrels.length + BARREL_SPARE;
   kinds[GEODE_KIND] = geodes + GEODE_SPARE;
-  const held = coins.n + gems.reduce((a, b) => a + b, 0) + kinds[BRICK_KIND] + spec.barrels + geodes;
+  const held = coins.n + gems.reduce((a, b) => a + b, 0) + kinds[BRICK_KIND] + spec.barrels.length + geodes;
   // to the next five hundred, so a small change in a heap does not move the world's size
   return { bodies: Math.ceil((held + VEIN_ROOM) / 500) * 500, kinds };
 }
@@ -88,13 +90,43 @@ export function runCapacity(run: readonly CaveSpec[]): Capacity {
 /** Where a body came from when it came from nowhere that counts: a brick. */
 export const NO_SOURCE = 255;
 
-/** A hidden chamber's loot, as a heap in the middle of it. */
-export function lootHeap(cave: Cave, k: number): Heap {
-  const [x, y] = chamberCentre(cave, k);
-  return { x, y, ...cave.spec.secrets[k].loot };
+/**
+ * A heap laid in a world's cave as `pile.ts` says: `counts[kind]` of each kind about `at`, round the rock as it stands
+ * and whatever is already there or `also` will be. `put` makes each body and hands back its slot, or -1; each is
+ * put to sleep where it is laid, which the physics takes it for on its next step. The game lays its heaps this way,
+ * and so do the drone simulation and the bench. `within` keeps a pile to a part of the floor, a room or a chamber.
+ */
+export function layHeap(
+  world: World,
+  grid: Grid,
+  at: { x: number; y: number },
+  counts: readonly number[],
+  random: () => number,
+  put: (kind: number, x: number, y: number, z: number) => number,
+  also: readonly Taken[] = [],
+  within: (x: number, y: number) => boolean = () => true,
+) {
+  const { cols, rows, originX, originY } = grid;
+  const rock = (x: number, y: number) => {
+    const tx = Math.floor((x - originX) / TILE),
+      ty = Math.floor((y - originY) / TILE);
+    return tx < 0 || ty < 0 || tx >= cols || ty >= rows || world.solid[ty * cols + tx] === 1 || !within(x, y);
+  };
+  const taken: Taken[] = [...also];
+  for (let i = 0; i < world.count; i++)
+    if (world.alive[i]) taken.push({ x: world.x[i], y: world.y[i], z: world.z[i], r: world.r[i] });
+  for (const s of layPile(at, counts, KIND_RADIUS, rock, random, taken)) {
+    const i = put(s.kind, s.x, s.y, s.z);
+    if (i >= 0 && !s.loose) world.asleep[i] = 1;
+  }
 }
 
-/** A side room's loot, likewise. */
+/** A hidden chamber's loot, as a heap just inside its door. */
+export function lootHeap(cave: Cave, k: number): Heap {
+  return { ...chamberPile(cave, k), ...cave.spec.secrets[k].loot };
+}
+
+/** A side room's loot as one heap in the middle of it, which `spawnRoom` shares out to its walls. */
 export function stashHeap(cave: Cave, k: number): Heap {
   const [x, y] = stashCentre(cave, k);
   return { x, y, ...cave.spec.stashes[k].loot };
@@ -106,6 +138,14 @@ export function treasureHeap(cave: Cave, w: number): Heap {
   const [x0, y0, x1, y1] = wall.tiles,
     [x, y] = tileCentre(cave.grid, (x0 + x1) / 2, (y0 + y1) / 2);
   return { x, y, coins: 0, gems: wall.treasure };
+}
+
+/** How many of each kind a heap holds, or `share[kind]` of them. */
+function countsOf(h: Heap, share?: readonly number[]): number[] {
+  const counts = new Array<number>(KINDS).fill(0);
+  counts[0] = Math.round(h.coins * (share?.[0] ?? 1));
+  for (const [kind, n] of h.gems) counts[kind] += Math.round(n * (share?.[kind] ?? 1));
+  return counts;
 }
 
 /** The parts of the save that say what was left. */
@@ -157,13 +197,18 @@ export class Stock {
 
   /** A body into the world from a source, if there is room for another of its kind. */
   spawn(kind: number, x: number, y: number, z: number, vx = 0, vy = 0, vz = 0, from = 0): boolean {
-    if (kind > 0 && this.kinds[kind] >= this.capacity[kind]) return false;
+    return this.put(kind, x, y, z, vx, vy, vz, from) >= 0;
+  }
+
+  /** As `spawn`, handing back the slot the body went into, or -1 for none. */
+  private put(kind: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, from: number): number {
+    if (kind > 0 && this.kinds[kind] >= this.capacity[kind]) return -1;
     const i = this.world.spawn(kind, x, y, z, vx, vy, vz);
-    if (i < 0) return false;
+    if (i < 0) return -1;
     this.origin[i] = from;
     this.kinds[kind]++;
     this.left[from][kind]++;
-    return true;
+    return i;
   }
 
   /** A brick off a wall of `grade`: counted in the world, but from no source, since it is worth nothing. Its slot, or -1. */
@@ -212,26 +257,48 @@ export class Stock {
   }
 
   /** A heap from a source, with `share[kind]` of each kind in it: all of them for one just opened. */
-  spawnHeap(from: number, h: Heap, share: readonly number[] = new Array<number>(KINDS).fill(1)) {
-    const counts = new Array<number>(KINDS).fill(0);
-    counts[0] = Math.round(h.coins * share[0]);
-    for (const [kind, n] of h.gems) counts[kind] += Math.round(n * share[kind]);
-    this.spawnCounted(from, h, counts);
+  spawnHeap(
+    from: number,
+    h: Heap,
+    share: readonly number[] = new Array<number>(KINDS).fill(1),
+    also: readonly Taken[] = [],
+    within?: (x: number, y: number) => boolean,
+  ) {
+    this.spawnCounted(from, h, countsOf(h, share), also, within);
   }
 
-  /** A heap from a source with `counts[kind]` of each kind in it, the coins spread as the heap's own coins would be. */
-  private spawnCounted(from: number, h: Heap, counts: readonly number[]) {
-    const coins = counts[0];
-    const R = Math.sqrt(coins) * 0.36 + 1.5,
-      H = Math.sqrt(coins) * 0.3 + 1.5;
-    const drop = (kind: number) => {
-      const z = 1 + this.random() * H;
-      const rr = R * (1 - z / (H + 2)) * Math.sqrt(this.random()),
-        a = this.random() * Math.PI * 2;
-      this.spawn(kind, h.x + Math.cos(a) * rr, h.y + Math.sin(a) * rr, z, 0, 0, 0, from);
-    };
-    for (let k = 0; k < coins; k++) drop(0);
-    for (let kind = 1; kind < KINDS; kind++) for (let k = 0; k < counts[kind]; k++) drop(kind);
+  /** A hidden chamber's loot into the chamber, `share[kind]` of each kind of it, on the chamber's floor and no further. */
+  spawnChamber(from: number, k: number, share?: readonly number[], also: readonly Taken[] = []) {
+    this.spawnHeap(from, lootHeap(this.cave, k), share, also, inChamber(this.cave, k));
+  }
+
+  /**
+   * A side room's loot into the room, `share[kind]` of each kind of it: split evenly between the walls still standing,
+   * or in the middle with none of them up. `down` is which walls of the cave are down.
+   */
+  private spawnRoom(from: number, k: number, share: readonly number[], down: readonly boolean[], also: Taken[]) {
+    const at = roomPiles(this.cave, k, down);
+    const counts = countsOf(stashHeap(this.cave, k), share);
+    at.forEach((pile, j) => {
+      // the odd ones out go to the first, so that the shares add up to what there was
+      const mine = counts.map((n) => Math.floor(n / at.length) + (j < n % at.length ? 1 : 0));
+      this.spawnCounted(from, { ...stashHeap(this.cave, k), ...pile }, mine, also);
+    });
+  }
+
+  /**
+   * A heap from a source with `counts[kind]` of each kind in it, laid in a pile where the heap is and asleep, so that
+   * it stands until something touches it. `also` is what will be there and is not yet.
+   */
+  private spawnCounted(
+    from: number,
+    h: Heap,
+    counts: readonly number[],
+    also: readonly Taken[] = [],
+    within?: (x: number, y: number) => boolean,
+  ) {
+    const put = (kind: number, x: number, y: number, z: number) => this.put(kind, x, y, z, 0, 0, 0, from);
+    layHeap(this.world, this.cave.grid, h, counts, this.random, put, also, within);
   }
 
   /**
@@ -242,6 +309,8 @@ export class Stock {
    * down, each from what was left of it. And the bricks, where they lay.
    */
   restore(saved: SavedStock) {
+    // the bricks, geodes and barrels go in after the heaps, so the heaps are told where they will be
+    const after = this.standing(saved);
     const hadOf = (from: number): number[] | null => {
       const was = saved.left[from];
       // a save from before the gold bars has a kind fewer; one from before sources were kept has a number
@@ -250,12 +319,8 @@ export class Stock {
     };
     const shareOf = (had: number[] | null, stock: readonly number[]) =>
       stock.map((n, k) => (had && n ? Math.min(1, had[k] / n) : 1));
-    const spawnSaved = (from: number, heap: Heap) => {
-      const stock = new Array<number>(KINDS).fill(0);
-      stock[0] = heap.coins;
-      for (const [kind, n] of heap.gems) stock[kind] += n;
-      this.spawnHeap(from, heap, shareOf(hadOf(from), stock));
-    };
+    const shareFor = (from: number, heap: Heap) => shareOf(hadOf(from), countsOf(heap));
+    const spawnSaved = (from: number, heap: Heap) => this.spawnHeap(from, heap, shareFor(from, heap), after);
     const had = hadOf(0);
     if (had || !saved.done) {
       // exactly what was left of each kind, shared out over the cave's heaps as they started: a share
@@ -284,13 +349,17 @@ export class Stock {
           counts[j][kind]++;
         }
       }
-      heaps.forEach((h, j) => this.spawnCounted(0, h, counts[j]));
+      heaps.forEach((h, j) => this.spawnCounted(0, h, counts[j], after));
     }
     const { cave, sources } = this;
     cave.spec.secrets.forEach((_, k) => {
-      if (saved.secrets[k]) spawnSaved(sources.chamber(k), lootHeap(cave, k));
+      const from = sources.chamber(k);
+      if (saved.secrets[k]) this.spawnChamber(from, k, shareFor(from, lootHeap(cave, k)), after);
     });
-    cave.spec.stashes.forEach((_, k) => spawnSaved(sources.stash(k), stashHeap(cave, k)));
+    cave.spec.stashes.forEach((_, k) => {
+      const from = sources.stash(k);
+      this.spawnRoom(from, k, shareFor(from, stashHeap(cave, k)), saved.walls, after);
+    });
     cave.spec.walls.forEach((wall, w) => {
       if (saved.walls[w] && wall.treasure.length && hadOf(sources.wall(w)))
         spawnSaved(sources.wall(w), treasureHeap(cave, w));
@@ -332,6 +401,26 @@ export class Stock {
         this.spawnBarrel(x, y, z);
       }
     }
+  }
+
+  /** Where the bricks, geodes and barrels of a save are to be put back, or stand when a cave begins. */
+  private standing(saved: SavedStock): Taken[] {
+    const out: Taken[] = [];
+    const add = (kind: number, x: number, y: number, z = KIND_RADIUS[kind] + 0.05) =>
+      out.push({ x, y, z, r: KIND_RADIUS[kind] });
+    for (let k = 0; k + 3 < saved.rubble.length; k += 4)
+      add(BRICK_KIND, saved.rubble[k], saved.rubble[k + 1], saved.rubble[k + 2]);
+    if (this.sources.geodes() >= 0) {
+      if (saved.geodes === null) for (const g of this.cave.geodes) add(GEODE_KIND, g.x, g.y);
+      else
+        for (let k = 0; k + 2 < saved.geodes.length; k += 3)
+          add(GEODE_KIND, saved.geodes[k], saved.geodes[k + 1], saved.geodes[k + 2]);
+    }
+    if (saved.barrels === null) for (const b of this.barrels) add(BARREL_KIND, b.x, b.y);
+    else
+      for (let k = 0; k + 2 < saved.barrels.length; k += 3)
+        add(BARREL_KIND, saved.barrels[k], saved.barrels[k + 1], saved.barrels[k + 2]);
+    return out;
   }
 
   /**

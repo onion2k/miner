@@ -9,9 +9,13 @@
  * Only the player lights a fuse; a drone pushing a barrel about does not. A
  * barrel is a body in the world, of its own kind; this keeps the fuses, and
  * works out what a hit is and what a blast does. The world is handed in, and
- * nothing else of the game.
+ * a way to ask which way is out from a point, and nothing else of the game.
+ *
+ * Thrown every way alike, a blast put about a quarter of a pile nearer the
+ * hole and nothing down it, so where there is a way out the loose coins and
+ * gems are thrown along it, and from further off.
  */
-import { BARREL_KIND, type Pusher, type World } from './physics';
+import { BARREL_KIND, BRICK_KIND, type Pusher, type World } from './physics';
 
 /** How long a fuse burns once the player hits a barrel, in seconds. */
 export const FUSE = 3;
@@ -19,6 +23,13 @@ export const FUSE = 3;
 export const BLAST_RADIUS = 13,
   BLAST_PUSH = 30,
   BLAST_LIFT = 16;
+/** With a way out: how far it reaches for loose coins and gems, how hard it throws them that way, and outward with it. */
+export const AIMED_RADIUS = 22,
+  AIMED_PUSH = 90,
+  AIMED_SPREAD = 30;
+
+/** Which way is out from a point, as a unit along the floor; null where there is no way. */
+export type WayOut = (x: number, y: number) => [number, number] | null;
 /** How soon a barrel caught in a blast goes off, at the blast's middle and at its edge. */
 const CHAIN_NEAR = 0.35,
   CHAIN_FAR = 0.9;
@@ -124,7 +135,7 @@ export class Barrels {
    * barrels near them. `remove` takes a barrel gone off out of the world.
    * The blasts, in the order they went.
    */
-  update(dt: number, remove: (i: number) => void): Blast[] {
+  update(dt: number, remove: (i: number) => void, wayOut?: WayOut): Blast[] {
     const { world } = this;
     const blasts: Blast[] = [];
     for (const [i, fuse] of [...this.fuses]) {
@@ -142,7 +153,7 @@ export class Barrels {
         y = world.y[i],
         z = world.z[i];
       remove(i);
-      blasts.push({ x, y, z, thrown: this.blast(x, y, z) });
+      blasts.push({ x, y, z, thrown: this.blast(x, y, z, wayOut) });
     }
     return blasts;
   }
@@ -150,24 +161,31 @@ export class Barrels {
   /**
    * Everything within the blast's reach thrown outward from it and up, the
    * nearer the harder, and woken so it goes; barrels caught in it lit to go
-   * soon after. How many things were thrown.
+   * soon after. Loose coins and gems, where `wayOut` says there is a way, are
+   * thrown along it and only a little outward, and from further off. How many
+   * things were thrown.
    */
-  blast(x: number, y: number, z: number): number {
+  blast(x: number, y: number, z: number, wayOut?: WayOut): number {
     const { world } = this;
+    const out = wayOut?.(x, y) ?? null;
     let thrown = 0;
     for (let i = 0; i < world.count; i++) {
       if (!world.alive[i] || world.carried[i]) continue;
       const dx = world.x[i] - x,
         dy = world.y[i] - y;
       const d = Math.hypot(dx, dy, (world.z[i] - z) * 0.5);
-      if (d >= BLAST_RADIUS) continue;
-      const near = 1 - d / BLAST_RADIUS;
+      // coins and gems are the kinds before the bricks
+      const aimed = out !== null && world.kind[i] < BRICK_KIND;
+      const reach = aimed ? AIMED_RADIUS : BLAST_RADIUS;
+      if (d >= reach) continue;
+      const near = 1 - d / reach;
       const len = Math.hypot(dx, dy) || 1;
       const ux = d > 1e-3 ? dx / len : 0,
         uy = d > 1e-3 ? dy / len : 0;
+      const outward = aimed ? AIMED_SPREAD : BLAST_PUSH;
       world.wake(i);
-      world.vx[i] += ux * BLAST_PUSH * near;
-      world.vy[i] += uy * BLAST_PUSH * near;
+      world.vx[i] += (ux * outward + (aimed ? out[0] * AIMED_PUSH : 0)) * near;
+      world.vy[i] += (uy * outward + (aimed ? out[1] * AIMED_PUSH : 0)) * near;
       world.vz[i] += BLAST_LIFT * near + 2;
       // and a tumble, for the look of it
       world.wx[i] += (hashish(i, 1) - 0.5) * 30 * near;

@@ -22,12 +22,14 @@ most worth down its way to the hole, as much as a blade holds, for the time it
 takes to drive there and push it home. A heap you are by counts for less to
 them, so they tend to leave the one you are working to you.
 
-The run is five caves, one after another, and nothing refills them: the
-Hollow, then the South Gallery, the East Gallery, the North Vault and the West
-Gallery, each with dearer gems than the last. Every cave with a way out has a
+The run is seven caves, one after another, and nothing refills them: the
+Hollow, then the South Gallery, the East Gallery, the North Vault, the Warrens,
+the West Gallery and the Deep. What they hold is heaped: coins laid in piles up
+to six deep, with the gems on top, which stay as they are until something
+touches them and then slide. Every cave with a way out has a
 toll, four tenths of what its heaps hold to the nearest hundred, and half of
 every coin banked in it goes to it until it is paid (the other half is yours, and
-the progress line reads "toll 640 of 1,000" meanwhile). Paying it, which takes
+the progress line reads "toll 640 of 1,800" meanwhile). Paying it, which takes
 about eight tenths of the heaps banked, or banking nine tenths of what
 the cave holds (so that nobody is stranded), cracks a stretch of its edge open in
 a burst of rock and dust: the way out. It shows gold on the minimap, and the page
@@ -49,7 +51,7 @@ blue drained, grey left) with its figures under it and three marks, each won wit
 heaps left lying) and _every find_ (every hidden chamber opened, every wall down,
 every geode cracked). The workshop's foot has a _ledger_ button that opens the whole
 of it, a bar a cave with the cave being played dimmed at the end, and the foot's line
-reads "brought out 12,340 of 68,850" for the run; the ledger opens by itself once, when
+reads "brought out 12,340 of 89,905" for the run; the ledger opens by itself once, when
 the last cave is cleared.
 
 Each cave is a world of its own. The South Gallery is jungle: mossy rock,
@@ -57,18 +59,21 @@ ferns and trees, and mushrooms that glow in the dark with fireflies about them.
 The North Vault is ice: blue walls, snow falling, and crystal clusters lit from
 inside. The East Gallery is lava: black basalt, pools of it glowing on the
 rock, embers rising. The West Gallery is the future: steel panels, neon along
-the walls, beacons blinking on pylons. The hollow is the cave as it always was,
-and a world fills the whole of its cave. A world is only how a cave looks: the rock, the floor and the coins
+the walls, beacons blinking on pylons. The Warrens are fungal, caverns of purple
+rock under tall glowing caps, and the Deep is the inside of a geode, all violet
+crystal. The Hollow is bare rock and sand. A world fills the whole of its cave. A world is only how a cave looks: the rock, the floor and the coins
 play the same in all of them.
 
-Off each cave a stretch of the wall looks like any other rock and is not.
+Off every cave but the Hollow a stretch of the wall looks like any other rock and is not.
 Knock into it and it sounds hollow; drive square into it at speed and it
 smashes, and behind it is a hidden chamber with gold bars in it. What is in a
 chamber does not count toward clearing the cave, and whatever is still in it
 when you leave is gone with the cave.
 
-Down a corridor off each cave is a side room behind a brick wall, and you
-can see what is in it over the top. Drive square into
+Every cave but the Hollow has a side room too: a passage from one part of it to
+another, packed with coins and bricked up at both ends, and you can see what is
+in it over the top. Bring down either wall and coins pour out of that end; push
+right through and it is a way across the cave. Drive square into
 a wall hard and it takes a beating, by how good the engine is and how fast
 you hit it: clay brick stands little, stone more, iron-bound a great deal.
 The right engine brings a wall down in one hit, a lesser one in several, and
@@ -77,6 +82,10 @@ and stay where they fall, to be pushed aside, or down the hole to be rid of.
 Some walls have treasure set in them, a gold brick or a gem in the top of
 one, which comes loose with the rest. What is in a side room, or set in its
 wall, is over and above the cave, as a chamber's is, and left behind with it.
+
+A conveyor from the workshop runs from the middle of a pile to a hole, and is
+wide: it takes the middle of its pile with it and leaves a trench, the sides
+for you to push on.
 
 The scoop, in three sizes, goes where the blade was: a bucket 9, 11.5 or 14
 across at its mouth, whatever blade the machine has, with a straight back and
@@ -107,10 +116,10 @@ or the rock in front of a hidden chamber: a bucket driven into one only dents
 it, which it says (a knock, and a note to fit the blade), and does it no harm.
 Fitting the blade with a load up sets the load down where it is.
 
-Barrels stand about each cave. Push one and it goes where it is pushed; hit
+Barrels stand about each cave, one behind each pile and a few more besides. Push one and it goes where it is pushed; hit
 one with the dozer and its fuse is lit. It flashes, faster and faster, beeping,
 and three seconds later it goes off with a bang and a flash that lights the
-cave, throwing every coin and gem near it outward and up. A barrel caught in a
+cave, throwing every coin and gem near it. A barrel caught in a
 blast goes off soon after, so a row of them goes up one after another. Only the
 player lights a fuse; the drones push barrels about without setting them off.
 Barrels are worth nothing down the hole, and are left behind with their cave.
@@ -153,7 +162,7 @@ sparkle, light and pitch — the longer it goes on.
 
 Drawn on the game path of [artshape-render](https://github.com/onion2k/artshape-render):
 a forward WebGPU renderer that redraws everything every frame and instances
-each kind of thing — three and a half thousand coins are one draw.
+each kind of thing — seven thousand coins are one draw.
 
 ## Running it
 
@@ -226,7 +235,8 @@ drones moves the figures; when a change makes them better, `--update` holds
 the next change to the better figures.
 
 What the game looks like is held to pictures (`npm run look`, part of the smoke
-run): the hollow, each of the four biomes, a barrel mid-blast, a geode whole and cracked, the cave cleared
+run): the hollow and each biome, a belt's trench through a pile, a side room spilling,
+a barrel mid-blast, a geode whole and cracked, the cave cleared
 with its vein, the workshop, and a phone's controls and workshop. Each scene is
 set through the test API with chance seeded from before the game is built and
 the page started stopped (`?paused=1`), so nothing has moved but what the test
@@ -254,14 +264,17 @@ breaks it shows up nowhere else, only as gates whose numbers wander.
 `test/saves/` keeps a save of every shape the game has ever written, from the
 three-room cave before there were magnets to the one it writes today. Each one
 has to load, keep what it bought, fill out every list to the cave as it stands,
-play on without breaking a rule, and survive being written again. A new field
+play on without breaking a rule, and survive being written again. A save says
+which drawing of the caves it is of (`LAYOUT` in `src/layout.ts`): one of
+another drawing, or from before it was said, begins the cave it is in again,
+full, and keeps everything that is owned, with what was paid of its toll. A new field
 in the save means a new file there; the last test in `test/saves.test.ts` fails
 until it is added.
 
 The balance run (`scripts/balancer.ts`) plays the whole game through, from a
 new save to the cave cleared, with the autopilot (`src/autopilot.ts`) at the
-controls: the drones' own mind driving the player's dozer, buying the cheapest
-thing in the workshop as soon as it can, and going on when it is done with a
+controls: the drones' own mind driving the player's dozer, lighting a barrel
+that stands by a pile, buying the cheapest thing in the workshop as soon as it can, and going on when it is done with a
 cave. Played `thorough` it breaks into every chamber and wall and clears each
 cave to its last twentieth; played `rusher` it goes on as soon as the way
 out opens. It reports how long each cave took, when each purchase came and
@@ -313,6 +326,11 @@ cave in one go: the Hollow cleared and driven out of with the keys, through the 
     src/debug.ts          window.pushminer, the test API
     src/invariants.ts     the rules that must always hold, whatever has been played
     src/currents.ts       the currents' strips and drains: where each is, the pace of what one carries, and how each flow looks
+        src/caves.ts          the seven caves, as content: shapes, piles, belts, currents, rooms and barrels
+    src/pile.ts           where each coin and gem of a heap is laid
+    src/rooms.ts          the side rooms' and chambers' doors: where their loot is piled, and the shove that lets it out
+    src/footing.ts        waking what has been left asleep on nothing
+    src/layout.ts         which drawing of the caves a save is of
     src/cave.ts           the tile grid of one cave: floor, rock, the way in and the way out, heaps, veins, belt routes, lamps, and how dark it is down the cuttings
     src/economy.ts        the bank, the upgrades, which cave is being cleared, the save, the shop
     src/stock.ts          what is in the cave, from where: put back from the save, spawned, banked, left behind

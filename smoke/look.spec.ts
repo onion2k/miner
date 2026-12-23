@@ -19,6 +19,9 @@
  */
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import { TILE, buildCave, rockish } from '../src/cave';
+import { RUN } from '../src/caves';
+import { pileReach } from '../src/pile';
 import type { Row } from '../src/ledger';
 import { ledgerSays, start, swapped, watch, type SaveSetup } from './pushminer';
 
@@ -151,31 +154,31 @@ async function workshopSays(page: Page): Promise<[string, string][]> {
  * The belts are the cave's, and go between the magnet and the drone. The pair that fit the blade or the scoop come under the scoop's row.
  */
 const SOLD = (belts: [string, string][]): [string, string][] => [
-  ['Engine Mk 2', '50'],
-  ['Wider blade', '80'],
-  ['Scoop', '600'],
+  ['Engine Mk 2', '100'],
+  ['Wider blade', '160'],
+  ['Scoop', '1200'],
   // what is fitted, a pair: the blade, with no scoop to change it for
   ['Blade', 'fitted'],
   ['Scoop', 'locked'],
-  ['Magnet Mk 2', '100'],
+  ['Magnet Mk 2', '200'],
   ...belts,
-  ['Robo-dozer 2', '1200'],
+  ['Robo-dozer 2', '2400'],
   ['Works Yellow', 'worn'],
-  ['Fire Engine', '150'],
-  ['Deep Sea', '150'],
-  ['Mint Choc', '200'],
-  ['Bubblegum', '200'],
-  ['Midnight', '300'],
-  ['Chrome', '800'],
+  ['Fire Engine', '300'],
+  ['Deep Sea', '300'],
+  ['Mint Choc', '400'],
+  ['Bubblegum', '400'],
+  ['Midnight', '600'],
+  ['Chrome', '1600'],
   ['Tracks', 'worn'],
-  ['Spiderdozer', '800'],
+  ['Spiderdozer', '1600'],
   ['Air horn', '✓'],
-  ['Pennant', '120'],
+  ['Pennant', '240'],
 ];
-const SOUTH_BELTS: [string, string][] = [['Conveyor to the South Gallery', '250']];
+const SOUTH_BELTS: [string, string][] = [['Conveyor to the South Gallery', '500']];
 const EAST_BELTS: [string, string][] = [
-  ['Conveyor, top of the ring', '400'],
-  ['Conveyor, bottom of the ring', '450'],
+  ['Conveyor, top of the ring', '800'],
+  ['Conveyor, bottom of the ring', '900'],
 ];
 
 /**
@@ -224,9 +227,9 @@ const LEDGER_SAYS = {
       marks: ['◇ clean', '◆ every heap', '◇ every find'],
       now: false,
     },
-    { name: 'East Gallery', said: '1,900 of 7,990 so far · 60 drained', marks: [], now: true },
+    { name: 'East Gallery', said: '2,600 of 10,280 so far · 60 drained', marks: [], now: true },
   ],
-  total: 'The mine: brought out 8,790 of 68,850',
+  total: 'The mine: brought out 9,490 of 84,925',
 };
 
 /** The middle of the cave's heaps, so each picture is aimed at where its coins are and not at a hard-coded point. */
@@ -237,6 +240,42 @@ async function heart(page: Page): Promise<[number, number]> {
     const y = heaps.reduce((n, h) => n + h.y, 0) / heaps.length;
     return [x, y] as [number, number];
   });
+}
+
+/**
+ * Open floor west and north of a cave's hole, where a picture of the machine alone is taken. The middle of the
+ * heaps will not do: with a pile either side of the hole, it is the hole.
+ */
+async function yard(page: Page): Promise<[number, number]> {
+  const hole = await page.evaluate(() => window.pushminer!.content().hole);
+  return [hole.x - 16, hole.y + 12];
+}
+
+/**
+ * Where the rock comes nearest a cave's furthest heap, and the way there from it: found on the cave as built, so that
+ * a picture of the foot of a wall is aimed at the wall however big the pile before it.
+ */
+function footOfRock(id: string) {
+  const spec = RUN.find((c) => c.id === id)!;
+  const cave = buildCave(spec);
+  const { cols, rows, originX, originY } = cave.grid;
+  const hole = spec.holes[0];
+  const heap = spec.heaps.reduce((f, p) =>
+    Math.hypot(p.x - hole.x, p.y - hole.y) > Math.hypot(f.x - hole.x, f.y - hole.y) ? p : f,
+  );
+  const rock = (x: number, y: number) => {
+    const tx = Math.floor((x - originX) / TILE),
+      ty = Math.floor((y - originY) / TILE);
+    return tx < 0 || ty < 0 || tx >= cols || ty >= rows || rockish(cave.cells[ty * cols + tx], []);
+  };
+  let best = { x: 0, y: 0, yaw: 0, far: Infinity };
+  for (let k = 0; k < 16; k++) {
+    const yaw = (k * Math.PI) / 8;
+    let far = pileReach(heap.coins);
+    while (!rock(heap.x + Math.cos(yaw) * far, heap.y + Math.sin(yaw) * far)) far += 0.5;
+    if (far < best.far) best = { x: heap.x + Math.cos(yaw) * far, y: heap.y + Math.sin(yaw) * far, yaw, far };
+  }
+  return best;
 }
 
 /** A new game as it opens: at the dark outer end of the way in, the runway lit down it into the Hollow. */
@@ -434,7 +473,14 @@ test.describe('what it looks like', () => {
   // the currents, flowing: rippling water with foam at its banks, a crust of lava over glowing cracks, a frosted slide of ice.
   // Each is seen from above and a little way off, the machine at its head facing along it, at the same moment of the game's
   // clock every run, which is what the flow is drawn by.
-  async function currentScene(page: Page, id: string, radius: number, aimAt: 'middle' | 'drain' = 'middle') {
+  async function currentScene(
+    page: Page,
+    id: string,
+    radius: number,
+    aimAt: 'middle' | 'drain' = 'middle',
+    // how far short of the current's head the machine stands
+    back = 10,
+  ) {
     await begin(page, inCave(id));
     const { c, drain } = await page.evaluate(() => {
       const api = window.pushminer!.content();
@@ -446,7 +492,7 @@ test.describe('what it looks like', () => {
     const at: [number, number, number] =
       aimAt === 'drain'
         ? [c.to.x - ux * 12, c.to.y - uy * 12, Math.atan2(uy, ux)]
-        : [c.from.x - ux * 10, c.from.y - uy * 10, Math.atan2(uy, ux)];
+        : [c.from.x - ux * back, c.from.y - uy * back, Math.atan2(uy, ux)];
     const look =
       aimAt === 'drain' && drain
         ? { x: drain.x - ux * 6, y: drain.y - uy * 6, radius, polar: 0.9 }
@@ -457,7 +503,8 @@ test.describe('what it looks like', () => {
 
   test('a current of water, the Hollow’s brook running to the hole', async ({ page }) => {
     const problems = watch(page);
-    await currentScene(page, 'hollow', 60);
+    // on the brook's head, since a pile stands just behind it
+    await currentScene(page, 'hollow', 60, 'middle', 0);
     await expect(cave(page)).toHaveScreenshot('current-water.png', CANVAS_ONLY);
     expect(problems).toEqual([]);
   });
@@ -488,7 +535,7 @@ test.describe('what it looks like', () => {
   test('the dozer, up close', async ({ page }) => {
     const problems = watch(page);
     await begin(page, inCave('south-gallery', { flag: true }));
-    const [x, y] = await heart(page);
+    const [x, y] = await yard(page);
     await scene(page, { x, y, azimuth: 0.7, polar: 1.0, radius: 22 }, 120, [x, y, Math.PI / 2]);
     await hideStats(page);
     await expect(cave(page)).toHaveScreenshot('dozer.png', CANVAS_ONLY);
@@ -497,7 +544,7 @@ test.describe('what it looks like', () => {
 
   test('the Spiderdozer, standing and mid-stride', async ({ page }) => {
     const problems = watch(page);
-    await begin(page, inCave('south-gallery', { bank: 1000 }));
+    await begin(page, inCave('south-gallery', { bank: 2000 }));
     await page.evaluate(() => {
       const api = window.pushminer!;
       api.buy('body:spider');
@@ -531,7 +578,7 @@ test.describe('what it looks like', () => {
   test('the scoop, a loaded bucket up', async ({ page }) => {
     const problems = watch(page);
     await begin(page, inCave('south-gallery', { flag: true, scoop: 2 }));
-    const [x, y] = await heart(page);
+    const [x, y] = await yard(page);
     await scene(page, { x, y, azimuth: 0.7, polar: 1.0, radius: 22 }, 120, [x, y, Math.PI / 2]);
     await loadBucket(page, 18);
     await hideStats(page);
@@ -542,7 +589,7 @@ test.describe('what it looks like', () => {
   test('the scoop, lowered, on the ground in the blade’s place with a load lying in it', async ({ page }) => {
     const problems = watch(page);
     await begin(page, inCave('south-gallery', { flag: true, scoop: 2 }));
-    const [x, y] = await heart(page);
+    const [x, y] = await yard(page);
     await scene(page, { x, y, azimuth: 0.7, polar: 1.0, radius: 22 }, 120, [x, y, Math.PI / 2]);
     await loadBucket(page, 18, { radius: 20, ahead: 0 }, false);
     await hideStats(page);
@@ -581,16 +628,14 @@ test.describe('what it looks like', () => {
     test(`the foot of the rock in the ${name}`, async ({ page }) => {
       const problems = watch(page);
       await begin(page, inCave(id));
-      await page.evaluate(() => {
+      const wall = footOfRock(id);
+      await page.evaluate(({ x, y, yaw }) => {
         const api = window.pushminer!;
         api.step(60);
-        // by the cave's edge: the heap furthest from the hole, and on outward from it toward the wall
-        const heaps = api.content().heaps;
-        const h = heaps.reduce((f, p) => (Math.hypot(p.x, p.y) > Math.hypot(f.x, f.y) ? p : f));
-        const len = Math.hypot(h.x, h.y) || 1;
-        api.look(h.x + (h.x / len) * 9, h.y + (h.y / len) * 9, { azimuth: 0.9, polar: 1.05, radius: 26 });
+        // from inside the cave, looking out at where the floor meets the wall
+        api.look(x, y, { azimuth: yaw + Math.PI + 0.5, polar: 1.0, radius: 28 });
         api.step(1);
-      });
+      }, wall);
       await hideStats(page);
       await expect(cave(page)).toHaveScreenshot(`foot-${name}.png`, CANVAS_ONLY);
       expect(problems).toEqual([]);
@@ -633,6 +678,61 @@ test.describe('what it looks like', () => {
     expect(problems).toEqual([]);
   });
 
+  // a belt run through a pile takes the middle of it off and leaves the sides standing
+  test('a belt’s trench through a pile', async ({ page }) => {
+    const problems = watch(page);
+    await begin(page, inCave('south-gallery', { belts: ['south-belt'] }));
+    const east = await page.evaluate(() => window.pushminer!.content().heaps[1]);
+    await scene(page, { x: east.x - 6, y: east.y, azimuth: 0.5, polar: 0.75, radius: 46 }, 240);
+    await hideStats(page);
+    await expect(cave(page)).toHaveScreenshot('pile-trench.png', CANVAS_ONLY);
+    expect(problems).toEqual([]);
+  });
+
+  test('a blast from behind a pile, throwing it at the hole', async ({ page }) => {
+    const problems = watch(page);
+    await begin(page);
+    const at = await page.evaluate(() => {
+      const api = window.pushminer!;
+      api.pause();
+      api.step(120);
+      const { barrels, heaps, hole } = api.content();
+      const off = (b: { x: number; y: number }) => Math.hypot(b.x - barrels[0].x, b.y - barrels[0].y);
+      const barrel = api.bodies('barrel').reduce((a, b) => (off(b) < off(a) ? b : a));
+      api.lightBarrel(barrel.slot, 0.05);
+      // the fuse burns out in three frames, and the picture is taken twenty or so after
+      api.step(24);
+      return { x: (heaps[0].x + hole.x) / 2, y: (heaps[0].y + hole.y) / 2 };
+    });
+    await page.evaluate(({ x, y }) => {
+      window.pushminer!.look(x, y, { azimuth: 0.9, polar: 0.85, radius: 55 });
+      window.pushminer!.step(1);
+    }, at);
+    expect((await page.evaluate(() => window.pushminer!.events())).some((e) => e.startsWith('blast'))).toBe(true);
+    await hideStats(page);
+    await expect(cave(page)).toHaveScreenshot('blast-pile.png', CANVAS_ONLY);
+    expect(problems).toEqual([]);
+  });
+
+  test('a side room spilling out of its fallen wall', async ({ page }) => {
+    const problems = watch(page);
+    await begin(page, inCave('south-gallery'));
+    await page.evaluate(() => {
+      const api = window.pushminer!;
+      api.pause();
+      api.step(120);
+      // the wall on the side of the hole, brought down without the machine in the way of the picture
+      api.hitWall(1, 1000);
+      api.step(90);
+    });
+    expect((await page.evaluate(() => window.pushminer!.events())).some((e) => e.startsWith('wallDown'))).toBe(true);
+    const hole = await page.evaluate(() => window.pushminer!.content().hole);
+    await scene(page, { x: hole.x - 26, y: hole.y - 2, azimuth: 0.35, polar: 0.7, radius: 44 }, 1);
+    await hideStats(page);
+    await expect(cave(page)).toHaveScreenshot('room-spill.png', CANVAS_ONLY);
+    expect(problems).toEqual([]);
+  });
+
   test('geode stone, in the headlights beside a barrel', async ({ page }) => {
     const problems = watch(page);
     await begin(page);
@@ -641,9 +741,9 @@ test.describe('what it looks like', () => {
       api.pause();
       api.step(120);
       const g = api.content().geodes[0];
-      // a barrel set down beside it, and the machine backed off so that its lights fall on the pair
+      // a barrel set down beside it, and the machine backed off, between the piles, so that its lights fall on the pair
       api.place(api.bodies('barrel')[0].slot, g.x + 5, g.y - 3, 1.1);
-      api.teleport(g.x - 15, g.y - 2, 0.12);
+      api.teleport(g.x - 2, g.y - 12, 1.3);
       api.step(60);
       return g;
     });
@@ -669,7 +769,7 @@ test.describe('what it looks like', () => {
       api.step(120);
       const g = api.content().geodes[0];
       api.place(api.bodies('barrel')[0].slot, g.x + 4, g.y - 2, 1.1);
-      api.teleport(g.x - 20, g.y - 2, 0.12);
+      api.teleport(g.x - 3, g.y - 13, 1.3);
       api.step(30);
       api.lightBarrel(api.bodies('barrel')[0].slot, 0.05);
       return g;
@@ -710,7 +810,7 @@ test.describe('what it looks like', () => {
       const api = window.pushminer!;
       api.pause();
       const { mouth, out } = api.content().exit!;
-      api.teleport(mouth.x - out[0] * 40, mouth.y - out[1] * 40, Math.atan2(out[1], out[0]));
+      api.teleport(mouth.x - out[0] * 24, mouth.y - out[1] * 24, Math.atan2(out[1], out[0]));
       api.step(60);
       api.openExit();
       // the rock has burst and the dust is still rising
@@ -802,7 +902,7 @@ test.describe('what it looks like', () => {
 test.describe('the ledger', () => {
   test('open at a desk: two caves left, and the third being played, dimmed', async ({ page }) => {
     const problems = watch(page);
-    await begin(page, inCave('east-gallery', { ledger: LEFT_TWO, taken: 1900, drained: 60 }));
+    await begin(page, inCave('east-gallery', { ledger: LEFT_TWO, taken: 2600, drained: 60 }));
     const [x, y] = await heart(page);
     await scene(page, { x, y, radius: 90 }, 120);
     await page.evaluate(() => {
@@ -833,7 +933,7 @@ test.describe('what it looks like on a phone', () => {
   test('the scoop on a phone, its two buttons on the pad and a loaded bucket up', async ({ page }) => {
     const problems = watch(page);
     await begin(page, inCave('south-gallery', { scoop: 2 }));
-    const [x, y] = await heart(page);
+    const [x, y] = await yard(page);
     await scene(page, { x, y, azimuth: 0.7, polar: 1.0, radius: 22 }, 120, [x, y, Math.PI / 2]);
     await loadBucket(page, 18, { radius: 34, ahead: 5 });
     await expect(page.locator('#scoopButton')).toBeVisible();
@@ -881,7 +981,7 @@ test.describe('what it looks like on a phone', () => {
       const api = window.pushminer!;
       api.pause();
       const { mouth, out } = api.content().exit!;
-      api.teleport(mouth.x - out[0] * 40, mouth.y - out[1] * 40, Math.atan2(out[1], out[0]));
+      api.teleport(mouth.x - out[0] * 24, mouth.y - out[1] * 24, Math.atan2(out[1], out[0]));
       api.step(60);
       api.openExit();
       api.step(14);
@@ -978,7 +1078,7 @@ test.describe('what it looks like on a phone', () => {
 
   test('the ledger on a phone, where the workshop stands', async ({ page }) => {
     const problems = watch(page);
-    await begin(page, inCave('east-gallery', { ledger: LEFT_TWO, taken: 1900, drained: 60 }));
+    await begin(page, inCave('east-gallery', { ledger: LEFT_TWO, taken: 2600, drained: 60 }));
     const [x, y] = await heart(page);
     await scene(page, { x, y, radius: 84 }, 120);
     await page.locator('#shopButton').click();

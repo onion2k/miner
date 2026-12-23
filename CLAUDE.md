@@ -53,6 +53,11 @@ the game to whatever it happened to draw that day.
   share again, since the bank has not moved. A drain is never in `cave.holes`:
   nav, the foreman, the autopilot, the tally and the minimap's holes read that
   as where to deliver. Routes are content, and `npm run caves:map` draws them.
+- Heaps are laid asleep, not dropped: `layPile` (`src/pile.ts`) stands each coin in the hollow of three below, up to
+  `PILE_LAYERS` deep, so nothing hangs. The physics never wakes a body for losing what it lay on, so `src/footing.ts`
+  does, and what moves one by hand wakes what lay against it (the fuzzer's `hanging` rule).
+- A side room (`shortCut`, `caves.ts`) has a wall at each end, since the machine only pushes; its loot is banked against
+  the walls standing and shoved out of one that falls (`src/rooms.ts`, chambers' doors too).
 - `src/ledger.ts` is the ledger, headless: `held(spec)`, `rowOf(game)` (taken,
   toll, drained, left, finds and three marks, for the cave being played at any
   moment), the row `Game.leave` hands `Economy.moveOn` (`save.ledger`, a row a cave
@@ -60,7 +65,7 @@ the game to whatever it happened to draw that day.
 - `src/debug.ts` is `window.pushminer`, the test API. `src/invariants.ts` lists
   the rules that must always hold.
 - Content (heaps, walls, barrels, lamps, the way in and the way out) is
-  built from a `CaveSpec` by `cave.ts`; the five specs, the run, are in
+  built from a `CaveSpec` by `cave.ts`; the seven specs, the run, are in
   `caves.ts`. Prices and the save live in `economy.ts`. A cave with a way out has
   a toll (`tollOf`: `TOLL_SHARE`, four tenths, of its heaps, to the nearest
   hundred; none for the last cave): `TOLL_TAKE`, half, of every coin banked in it goes to the toll
@@ -76,6 +81,9 @@ the game to whatever it happened to draw that day.
   `deposit`s go through the toll, to play it). Tests start paid: `PAID` in `test/helpers.ts`
   (`saveIn`) and `smoke/pushminer.ts`; a test of the toll gives `toll: 0`.
   The page fades to black by `game.darkness()`, which is by position.
+
+A new or redrawn map is held to `test/caves.test.ts`, above all that a disc 9.8 wide gets from the way in to every
+pile and out by the way out (`test/width.ts`; reach by tiles passes a way narrower than the machine).
 
 ## Model features
 
@@ -105,10 +113,13 @@ What to copy the shape of, when building something new:
   `test/slow/currents.test.ts` (every cave played), a step in
   `smoke/progress.spec.ts` for each ending, the fuzzer actions `onto a current`
   and `down the drain`, and pictures `current-water`, `current-lava`,
-  `current-ice` and `drain`. Not fed to the barrel and lamp placers, whose
-  spots are pinned by hash. How each flow looks is `FLOW_LOOK` in
+  `current-ice` and `drain`. The lamps and geodes are placed clear of them; barrels are
+  placed by hand, in the spec. How each flow looks is `FLOW_LOOK` in
   `src/currents.ts`, drawn by artshape-render's flow kinds from the game's
   clock (`renderer.time = game.t`), at `RIDE` of the current's speed.
+- **Belts and barrels in a pile:** a belt is 11 wide, from the middle of a pile to a hole, and a barrel stands behind
+  each pile. `Barrels.update` is handed a `WayOut` (from a point, the way along the floor, or null), which `Game` takes
+  from `nav.toHole`: with one, coins and gems are thrown along it, with none every way. The autopilot lights them too.
 - **The player's right of way:** `src/right-of-way.ts` says what road the player's machine is on (with a load, or a
   raised scoop's, the way to the hole; else two seconds of where it is going; none once parked) and the drive that gets a
   drone off it. `Game.step` works it out once a frame and hands it over in `Traffic`, as `scripts/simulate.ts` does;
@@ -152,7 +163,8 @@ What to copy the shape of, when building something new:
 - **Every kind of thing is handled everywhere.** A new body kind, event, save
   field or room has to work in every path it can reach. See the checklist
   below. Most bugs so far were a new thing missing from one of those paths.
-- **Save compatibility.** Old saves must still load. A new save field needs a
+- **Save compatibility.** Old saves must still load. `LAYOUT` (`src/layout.ts`) is raised whenever the caves are drawn
+  again: a save of another drawing begins the cave it is in again, full, and keeps what is owned. A new save field needs a
   default for saves that don't have it, and a save in the new shape added to
   `test/saves/`, which keeps one of every shape the game has ever written. The
   corpus test fails until the new one is there.
@@ -203,8 +215,8 @@ For anything new in the cave, check what it does:
   a lit barrel, a brick, a gem, a geode; saved and reloaded with `drained`; the last
   coins of a cave going down a drain still open the way out)
 - **rock:** against walls and in corridors; never left in rock
-- **what lay on it:** the physics never wakes a body for losing what it lay on or leaned on, so a change that takes
-  something away wakes what was by it (`WAKE_ROUND` in `game.ts`, `test/waking.test.ts`), and nothing across the cave
+- **what lay on it:** `footing.ts` wakes what is left on nothing; what takes away something leaned on wakes what was by
+  it too (`WAKE_ROUND` in `game.ts`, `test/waking.test.ts`), and nothing across the cave
 - **caves:** in every cave and biome, the hollow included, and the last, which has no way out
 - **scale:** many at once, chains, at capacity (`KIND_CAPACITY`)
 - **drawn:** a new loose kind is culled by its mesh's reach (`src/sight.ts`, `test/scene-dynamic.test.ts`,

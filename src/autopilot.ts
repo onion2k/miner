@@ -7,8 +7,8 @@
  * player's own machine at its own size and with its upgrades — until what is
  * left is strays, which it sweeps up, driving over them for the magnet to
  * gather and taking the load to the hole. It does what a player does besides: buys the cheapest thing in the workshop it can
- * afford, as soon as it can; drives out through the way out when it is done
- * with the cave; and, played thorough, breaks into the cave's hidden chamber
+ * afford, as soon as it can; lights a barrel that stands by a pile, and gets
+ * back; drives out through the way out when it is done with the cave; and, played thorough, breaks into the cave's hidden chamber
  * and knocks down its brick walls first, by charging them square on.
  *
  * Two ways to play it. A `rusher` goes on as soon as the way out opens and
@@ -19,11 +19,12 @@
  * builds the next and hands that to a new autopilot. It knows nothing of the
  * page.
  */
+import { AIMED_RADIUS } from './barrels';
 import { BRICK, OPEN, SECRET, TILE, nearHole, nearestHole, tileCentre } from './cave';
 import { caveStock } from './economy';
 import type { Game } from './game';
 import type { Drive } from './input';
-import { KIND_VALUE } from './physics';
+import { BARREL_KIND, KIND_VALUE } from './physics';
 import { NO_SOURCE } from './stock';
 import { Bot } from './tools';
 
@@ -80,6 +81,12 @@ export function gainsDwindled(history: readonly { t: number; banked: number }[],
   if (now.t - first.t < DWINDLE_OVER - 1) return false;
   return now.banked - first.banked < DWINDLE_BELOW * worth;
 }
+/** How many coins within a barrel's throw make it worth lighting, and how long it has to get to one, in seconds. */
+const WORTH_BLOWING = 200,
+  LIGHT_WITHIN = 40;
+/** A coin still lying within this of where it was chosen was missed, and this is how long its tile is left be, in seconds. */
+const MISSED_BY = 2,
+  MISSED_FOR = 45;
 /** Nothing banked for this long, with nothing else to do, and it is stuck. */
 const STUCK_AFTER = 180;
 
@@ -103,6 +110,7 @@ type Plan =
       charges: number;
       fast: boolean;
     }
+  | { doing: 'light'; barrel: number; timer: number }
   | { doing: 'go on' }
   | {
       doing: 'sweep';
@@ -129,11 +137,15 @@ export class Autopilot {
   private sinceBanked = 0;
   /** The last pick found nothing it could set up behind: time to sweep up strays instead. */
   private strays = false;
+  /** The coin it last went for, and where that lay. */
+  private trip: { coin: number; x: number; y: number } | null = null;
+  /** The tiles a coin was driven past at, and until when to leave them be; cleared out as they come round again. */
+  private readonly missed = new Map<number, number>();
   /** Patches of strays swept lately, by tile, and until when to leave them be; cleared out as they come round again. */
   private readonly swept = new Map<number, number>();
   /** The way to wherever it is driving, kept while it drives there. */
   private way: { x: number; y: number; field: Float32Array } | null = null;
-  /** Faces given up on, by kind and index. */
+  /** Faces and barrels given up on, by kind and index or slot. */
   private readonly givenUp = new Set<string>();
 
   constructor(
@@ -152,6 +164,11 @@ export class Autopilot {
   /** How many patches of strays it is leaving be just now, for anything watching that this does not grow without end. */
   get sweptPatches(): number {
     return this.swept.size;
+  }
+
+  /** How many tiles it is leaving be for a coin it drove past, for anything watching as `sweptPatches` is. */
+  get tilesMissed(): number {
+    return this.missed.size;
   }
 
   /** What it is doing now. */
@@ -242,13 +259,19 @@ export class Autopilot {
       return;
     }
     if (this.plan.doing === 'stuck') return;
-    if (this.plan.doing === 'charge' || this.plan.doing === 'sweep') return;
+    if (this.plan.doing === 'charge' || this.plan.doing === 'sweep' || this.plan.doing === 'light') return;
     if (this.profile === 'thorough') {
       const face = this.nextFace();
       if (face) {
         this.plan = { doing: 'charge', face, phase: 'approach', timer: 30, charges: 0, fast: false };
         return;
       }
+    }
+    // a barrel by a pile is lit, as a person would: but a rusher whose way is open is on the way out of it
+    const barrel = e.save.open && this.profile === 'rusher' ? -1 : this.nextBarrel();
+    if (barrel >= 0) {
+      this.plan = { doing: 'light', barrel, timer: LIGHT_WITHIN };
+      return;
     }
     if (e.save.open) {
       const lying = this.lying();
@@ -306,6 +329,25 @@ export class Autopilot {
     return faces[0] ?? null;
   }
 
+  /** The nearest barrel with enough coins by it to be worth lighting, by its slot, or -1 for none. */
+  private nextBarrel(): number {
+    const { world, dozer } = this.game;
+    let best = -1,
+      near = Infinity;
+    for (let b = 0; b < world.count; b++) {
+      if (!world.alive[b] || world.kind[b] !== BARREL_KIND || this.givenUp.has(`barrel ${b}`)) continue;
+      const d = Math.hypot(world.x[b] - dozer.x, world.y[b] - dozer.y);
+      if (d >= near) continue;
+      let by = 0;
+      for (let i = 0; i < world.count; i++)
+        if (world.alive[i] && world.kind[i] === 0)
+          if (Math.hypot(world.x[i] - world.x[b], world.y[i] - world.y[b]) < AIMED_RADIUS) by++;
+      if (by < WORTH_BLOWING) continue;
+      [best, near] = [b, d];
+    }
+    return best;
+  }
+
   /** The faces of a stretch of rock or brick that can be charged: a tile of it with floor in front that the dozer can get to. */
   private faces(kind: Face['kind'], index: number, cell: number, [x0, y0, x1, y1]: readonly number[]): Face[] {
     const { cave, nav } = this.game;
@@ -336,6 +378,22 @@ export class Autopilot {
     return out;
   }
 
+  /** Up to a barrel to light it, and back out of the way until it has gone off. */
+  private light(dt: number, plan: Extract<Plan, { doing: 'light' }>): Drive {
+    const { world, barrels } = this.game;
+    plan.timer -= dt;
+    const gone = !world.alive[plan.barrel] || world.kind[plan.barrel] !== BARREL_KIND;
+    const lit = barrels.fuseLeft(plan.barrel) !== null;
+    // one that is alight is waited out, however long it took to get to
+    if (gone || (plan.timer <= 0 && !lit)) {
+      if (gone) this.note('blew a barrel');
+      else this.givenUp.add(`barrel ${plan.barrel}`);
+      this.plan = { doing: 'work' };
+      return { throttle: 0, steer: 0 };
+    }
+    return lit ? { throttle: -1, steer: 0 } : this.along(world.x[plan.barrel], world.y[plan.barrel]);
+  }
+
   /** The controls for this step, for what it is doing. */
   private drive(dt: number): Drive {
     const { game } = this;
@@ -353,6 +411,8 @@ export class Autopilot {
       }
       case 'charge':
         return this.charge(dt, plan);
+      case 'light':
+        return this.light(dt, plan);
       case 'sweep':
         return this.sweep(dt, plan);
       case 'done':
@@ -374,12 +434,20 @@ export class Autopilot {
       this.countedAt = t;
       nav.count(world.count, world.alive, world.x, world.y);
     }
+    // a coin still lying where it was has been driven past, and would be the best again, and be driven past again, over
+    // and over, as one against a lone boulder is, whatever strays went down meanwhile
+    const was = this.trip;
+    if (was && world.alive[was.coin] && Math.hypot(world.x[was.coin] - was.x, world.y[was.coin] - was.y) < MISSED_BY)
+      this.missed.set(nav.tileOf(was.x, was.y), t + MISSED_FOR);
+    this.trip = null;
+    for (const [tile, until] of this.missed) if (until <= t) this.missed.delete(tile);
     const best = this.best(bot);
     // nothing it can set up behind, or only a coin on its own: a trip for one coin, when a sweep would bring in many
     if (best < 0 || nav.crowd[nav.tileOf(world.x[best], world.y[best])] < SWEEP_BELOW) {
       this.strays = true;
       return -1;
     }
+    this.trip = { coin: best, x: world.x[best], y: world.y[best] };
     return best;
   }
 
@@ -394,6 +462,7 @@ export class Autopilot {
       if (from === NO_SOURCE) continue;
       const x = world.x[i],
         y = world.y[i];
+      if (this.missed.has(nav.tileOf(x, y))) continue;
       // a coin on a belt or a current is on its way, and one on a current to a drain is lost already
       if (nearHole(cave.holes, x, y, 6) || nav.onBelt(x, y) || nav.onDrain(x, y)) continue;
       const toDrop = nav.distance(nav.toDrop, x, y);

@@ -26,6 +26,7 @@ import {
 import { Barrels, type Blast } from './barrels';
 import { cracked, scatter } from './geode-stones';
 import { currentBelt } from './currents';
+import { Footing } from './footing';
 import { BLADE_AT, Dozer, bucketPieces, separate } from './dozer';
 import { CLEAR_SHARE, Economy, WALL_STRENGTH } from './economy';
 import { Impacts } from './impacts';
@@ -34,6 +35,7 @@ import type { Drive } from './input';
 import { lampOn, lampsHit } from './lamps';
 import { Nav } from './nav';
 import { RightOfWay, type Road } from './right-of-way';
+import { chamberDoor, spill, wallDoor } from './rooms';
 import { Scoop } from './scoop';
 import {
   BARREL_KIND,
@@ -45,14 +47,18 @@ import {
   type Pusher,
   type World,
 } from './physics';
-import { NO_SOURCE, Stock, capacityOf, lootHeap, type Capacity } from './stock';
+import { NO_SOURCE, Stock, capacityOf, type Capacity } from './stock';
 import { Tally } from './tally';
 import { BOT_SCALE, BOT_SPEC, Bot, Foreman, Fountain, beltOf } from './tools';
 import { VeinTrickle } from './vein';
-import { looseBricks } from './walls';
+import { looseBricks, stashBehind } from './walls';
 
-/** How many steps the heaps settle for before anyone sees a cave, unless the cave's own content says otherwise. */
-export const SETTLE_STEPS = 90;
+/**
+ * How many steps a cave is played before anyone sees it. Its heaps are laid asleep; this is for what is not, the
+ * barrels, geodes and bricks put down among them, and a body saved half way down a hole. One window of the physics'
+ * own judging of sleep, and long enough for that fall to finish.
+ */
+export const SETTLE_STEPS = 40;
 /**
  * How far past what has changed bodies are woken, in units: what leans on it, and the side of the heap over that. Over
  * every belt of the run on six seeds, 4 leaves as few coins hanging as waking the whole cave did, 0 leaves more, and 9
@@ -152,6 +158,8 @@ export class Game {
   private readonly impacts: Impacts;
   private readonly vein: VeinTrickle;
   private readonly foreman: Foreman;
+  /** What a pile disturbed has left standing on nothing, woken. */
+  private readonly footing: Footing;
   private readonly rightOfWay = new RightOfWay();
   private readonly pushers: Pusher[] = [];
   private readonly botPushers: Pusher[] = [];
@@ -184,6 +192,8 @@ export class Game {
     this.cave = cave;
     this.capacity = capacityOf(cave.spec);
     this.tally = new Tally(cave.holes.length);
+    const { originX, originY, cols, rows } = cave.grid;
+    this.footing = new Footing(this.capacity.bodies, originX, originY, cols * TILE, rows * TILE);
     this.world = makeWorld(
       this.capacity.bodies,
       cave.solid(save.open, save.secrets, save.walls),
@@ -208,11 +218,15 @@ export class Game {
     // the save keeps the live counts from here on, so it is never behind
     save.left = this.stock.left;
     this.stock.restore(saved);
-    // a moment of settling before anyone sees it, so the heaps are heaps. A body saved half way down a hole
+    // a moment of settling before anyone sees it, for what was not laid at rest. A body saved half way down a hole
     // finishes its fall here, and is collected as it would have been, only unseen: left out, the world would free
     // it and the stock would go on counting it.
-    for (let i = 0; i < (cave.spec.settle ?? SETTLE_STEPS); i++)
+    // Footing looks on as it does in play: a belt carries a pile off as soon as it is laid across it, and what was on
+    // it would be left in the air, asleep, with nothing near it moving ever after.
+    for (let i = 0; i < SETTLE_STEPS; i++) {
       this.world.step(1 / 60, (kind, x, y, i, hole) => this.collect(kind, x, y, i, hole, true));
+      this.footing.step(this.world);
+    }
     economy.persist();
 
     this.impacts = new Impacts(cave.cells, cave.grid, cave.spec);
@@ -359,11 +373,13 @@ export class Game {
     // the coins, and the barrels going off among them
     world.step(dt, (kind, x, y, i, hole) => this.collect(kind, x, y, i, hole));
     this.tally.fade(dt);
-    for (const blast of this.barrels.update(dt, (i) => this.stock.removeBarrel(i))) {
+    for (const blast of this.barrels.update(dt, (i) => this.stock.removeBarrel(i), this.wayOut)) {
       this.events.blast?.(blast);
       // after the blast has thrown what it threw, so the gems that come out of a geode are thrown by the geode alone
       this.crackGeodes(blast);
     }
+    // and what any of that has left standing on nothing
+    this.footing.step(world);
 
     // enough of the cave banked, its way out opens; through the way out, the cave is left behind. What goes down a
     // drain raises the share without the bank, so it is looked at then too, or the last coins of a cave lost that way
@@ -394,6 +410,17 @@ export class Game {
       this.record();
     }
   }
+
+  /**
+   * Which way is out from a point: along the floor toward the nearest hole, round what is in the way, and never to a
+   * belt, which may be off to one side and is there only once bought.
+   */
+  private readonly wayOut = (x: number, y: number): [number, number] | null => {
+    const aim = this.nav.ahead(this.nav.toHole, x, y, 1, 8);
+    if (!aim) return null;
+    const len = Math.hypot(aim[0] - x, aim[1] - y);
+    return len > 1e-3 ? [(aim[0] - x) / len, (aim[1] - y) / len] : null;
+  };
 
   /**
    * Driven out through the way out: the economy moves on to the next cave, and whatever is left in this
@@ -609,15 +636,20 @@ export class Game {
       this.events.exitOpened?.(exitFaces(this.cave), this.heading());
     } else if (id.startsWith('secret')) {
       const k = +id.slice(6);
-      stock.spawnHeap(this.economy.sources.chamber(k), lootHeap(this.cave, k));
-      this.persist();
+      // the rock down first, so that the loot is laid over the chamber's floor, and asleep after what leaned on it woke
       this.reshape();
+      stock.spawnChamber(this.economy.sources.chamber(k), k);
+      spill(this.world, chamberDoor(this.cave, k));
+      this.persist();
       this.events.chamberOpened?.(k, this.chamberFaces(k), this.heading());
     } else if (id.startsWith('wall')) {
       const w = +id.slice(4);
       this.knockOver(w);
       this.persist();
       this.reshape();
+      // what is banked against it comes out, its own bricks with it
+      const room = this.cave.spec.stashes.findIndex((st) => st === stashBehind(this.cave, w));
+      if (room >= 0) spill(world, wallDoor(this.cave, w, room));
       this.events.wallDown?.(w, this.heading());
     } else if (id === 'done') {
       this.fountains.push(new Fountain(this.cave.spec));

@@ -91,6 +91,9 @@ export const WATCH: Partial<Record<string, { ceiling: number; steady?: boolean }
   // one entry at most for each patch of floor the autopilot can sweep, and a new autopilot is built with every
   // cave, so it is bounded by the floor of the biggest cave: worked out from the run, in `sweptCeiling`
   'patches swept': { ceiling: sweptCeiling(RUN) },
+  // the tiles the autopilot leaves be after driving past a coin on one: each is dropped after 45 s, and a trip takes
+  // some seconds, so there are never many; a new autopilot is built with every cave
+  'tiles missed': { ceiling: 200 },
   'pilot log': { ceiling: 400 },
   // the catch-all for what is leaking and has no name here; noisy, so it is given a lot of room
   'heap MB': { ceiling: 600, steady: true },
@@ -119,6 +122,7 @@ export function sizes(game: Game, pilot?: Autopilot): Record<string, number> {
     // the most any one machine is holding, not the sum: a fleet that grows from one drone to three is not a leak
     'shunned coins': Math.max(0, ...[...game.bots, ...(pilot ? [pilot.machine] : [])].map((b) => b.shunning)),
     'patches swept': pilot?.sweptPatches ?? 0,
+    'tiles missed': pilot?.tilesMissed ?? 0,
     'pilot log': pilot?.log.length ?? 0,
     'heap MB': Math.round(process.memoryUsage().heapUsed / 1e5) / 10,
   };

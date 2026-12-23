@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { BLAST_RADIUS, Barrels } from '../src/barrels';
 import { OPEN, ROCK, TILE, buildCave, nearCutting, type CaveSpec, type GemKind } from '../src/cave';
+import { pileReach } from '../src/pile';
 import { CRACK_RADIUS, cracked, scatter } from '../src/geode-stones';
 import { CLEAR_SHARE, Economy, caveStock, memoryStore, sourcesOf } from '../src/economy';
 import { Game, type GameEvents } from '../src/game';
@@ -147,8 +148,15 @@ describe('what the gems are (criterion 2: they pay, and are over and above the c
 describe('a chain of barrels (criterion 3)', () => {
   it('cracks every geode the blasts reach, each barrel’s own', () => {
     withSeed(14, () => {
-      let blasts = 0;
-      const game = emptyGame('hollow', {}, { blast: () => blasts++ });
+      let blasts = 0,
+        banked = 0;
+      const game = emptyGame('hollow', {}, { blast: () => blasts++, banked: (kind) => void (kind > 0 && banked++) });
+      // the heap they would stand in cleared away: a blast throws its coins at the hole, and they sweep a geode along with them
+      for (const k of [0, 1, 2, 3, 4, 5])
+        for (const i of slotsOf(game, k)) {
+          game.stock.collect(k, i);
+          game.world.remove(i);
+        }
       // three barrels ten apart, each lit by the one before; every geode is in reach of one barrel only
       const [a, b, c] = [-34, -24, -14].map((x) => game.stock.spawnBarrel(x, 24));
       const geodes = [
@@ -162,7 +170,8 @@ describe('a chain of barrels (criterion 3)', () => {
       expect(blasts).toBe(3);
       expect(slotsOf(game, BARREL_KIND)).toEqual([]);
       expect(slotsOf(game, GEODE_KIND)).toEqual([]);
-      expect(geodeGems(game)).toHaveLength(3 * heldBy(game.cave.spec));
+      // a later barrel of the chain throws an earlier geode's gems toward the hole, and some go down it
+      expect(geodeGems(game).length + banked).toBe(3 * heldBy(game.cave.spec));
       expect(checkInvariants(game)).toEqual([]);
     });
   });
@@ -308,7 +317,7 @@ describe('what is in the cave when it is built (criterion 7)', () => {
     expect(cave.geodes, 'every geode placed').toHaveLength(spec.geodes?.count ?? 0);
     expect(cave.geodes.length).toBeGreaterThan(0);
     expect(cave.geodes.length).toBeLessThanOrEqual(cave.barrels.length);
-    expect(spec.barrels).toBeGreaterThanOrEqual(spec.geodes?.count ?? 0);
+    expect(spec.barrels.length).toBeGreaterThanOrEqual(spec.geodes?.count ?? 0);
     const joined = new Set<number>();
     for (const h of spec.holes)
       for (const j of floodIn(cave, tileIn(cave, h.x, h.y), (u) => cave.cells[u] === OPEN)) joined.add(j);
@@ -320,8 +329,7 @@ describe('what is in the cave when it is built (criterion 7)', () => {
       for (const o of [-cols - 1, -cols, -cols + 1, -1, 0, 1, cols - 1, cols, cols + 1])
         expect(cave.cells[t + o], `geode ${n} has rock beside it`).toBe(OPEN);
       for (const h of spec.holes) expect(Math.hypot(h.x - g.x, h.y - g.y)).toBeGreaterThan(h.radius + 6);
-      for (const h of spec.heaps)
-        expect(Math.hypot(h.x - g.x, h.y - g.y)).toBeGreaterThan(Math.sqrt(h.coins) * 0.36 + 4);
+      for (const h of spec.heaps) expect(Math.hypot(h.x - g.x, h.y - g.y)).toBeGreaterThan(pileReach(h.coins) + 4);
       for (const l of cave.lamps) expect(Math.hypot(l.x - g.x, l.y - g.y)).toBeGreaterThan(4);
       for (const b of cave.barrels) expect(Math.hypot(b.x - g.x, b.y - g.y), 'not on a barrel').toBeGreaterThan(R + 4);
       expect(nearCutting(cave.grid, spec, g.x, g.y, 2)).toBe(false);

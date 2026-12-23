@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { Economy, memoryStore, tollOf } from '../../src/economy';
 import { Game } from '../../src/game';
 import { checkInvariants } from '../../src/invariants';
-import { held, rowOf, type Row } from '../../src/ledger';
+import { held, heldBy, rowOf, type Row } from '../../src/ledger';
 import { GEODE_KIND, KIND_VALUE } from '../../src/physics';
 import { tileCentre, type Cave } from '../../src/cave';
 import { RUN, caveOf, gameIn, newEconomy, saveIn, specOf, withSeed } from '../helpers';
@@ -183,25 +183,26 @@ describe('what is not yet found is left behind (criterion 2)', () => {
       // all of it is left, and the whole of it is a heap, a side room behind its wall, and what is yet to come out
       expect(at()).toBe(held(spec));
       expect(expectedLeft(game)).toBe(held(spec));
-      // not yet lying: the chamber's 960, the wall's 75, and the two geodes' 300
+      // not yet lying: what is in the chamber, in the walls, and in the geodes
+      const { chambers, walls, geodes } = heldBy(spec);
       const lying = game.stock.lyingAll();
-      expect(held(spec) - lying).toBe(960 + 75 + 300);
+      expect(held(spec) - lying).toBe(chambers + walls + geodes);
 
       // a chamber broken into: its loot is lying now, and still left
       game.economy.reveal(0);
-      expect(game.stock.lying(sources.chamber(0)), 'the chamber’s loot lies').toBe(960);
+      expect(game.stock.lying(sources.chamber(0)), 'the chamber’s loot lies').toBe(chambers);
       expect(at(), 'opening it takes nothing from what is left').toBe(held(spec));
       expect(at()).toBe(expectedLeft(game));
 
-      // a wall knocked down: its treasure lies
+      // a wall knocked down, the one with the treasure: it lies
       game.economy.hitWall(0, 1e6);
-      expect(game.stock.lying(sources.wall(0)), 'the wall’s treasure lies').toBe(75);
+      expect(game.stock.lying(sources.wall(0)), 'the wall’s treasure lies').toBe(walls);
       expect(at()).toBe(held(spec));
       expect(at()).toBe(expectedLeft(game));
 
       // a geode cracked: its gems lie
       crack(game, 0);
-      expect(game.stock.lying(sources.geodes()), 'a geode’s gems lie').toBe(150);
+      expect(game.stock.lying(sources.geodes()), 'a geode’s gems lie').toBe(geodes / spec.geodes!.count);
       expect(at()).toBe(held(spec));
       expect(at()).toBe(expectedLeft(game));
 
@@ -313,6 +314,7 @@ describe('the marks (criterion 5)', () => {
         const g = gameIn('south-gallery', { toll: 0 });
         g.economy.reveal(0);
         g.economy.hitWall(0, 1e6);
+        g.economy.hitWall(1, 1e6);
         return g;
       };
       // all found: true
@@ -335,6 +337,7 @@ describe('the marks (criterion 5)', () => {
       // one chamber shut
       const shut = gameIn('south-gallery', { toll: 0 });
       shut.economy.hitWall(0, 1e6);
+      shut.economy.hitWall(1, 1e6);
       crack(shut, 0);
       crack(shut, 0);
       expect(rowOf(shut).marks.everyFind, 'a chamber shut').toBe(false);

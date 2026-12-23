@@ -23,6 +23,7 @@ import {
   rockish,
   tileCentre,
 } from '../src/cave';
+import { pileReach } from '../src/pile';
 import { IDS, caveOf, specOf, tileIn } from './helpers';
 
 describe.each(IDS)('the cave %s', (id) => {
@@ -43,13 +44,12 @@ describe.each(IDS)('the cave %s', (id) => {
     }
   });
 
-  it('stands as many barrels as the cave asks for, out on open floor, clear of the heaps, belts, lamps and hole', () => {
-    expect(cave.barrels).toHaveLength(spec.barrels);
+  it('stands every barrel on open floor, clear of the piles, lamps and holes, and of each other', () => {
+    expect(cave.barrels).toEqual(spec.barrels);
     for (const b of cave.barrels) {
       expect(cells[tileIn(cave, b.x, b.y)]).toBe(OPEN);
       for (const h of cave.holes) expect(Math.hypot(b.x - h.x, b.y - h.y)).toBeGreaterThan(h.radius + 10);
-      for (const h of spec.heaps)
-        expect(Math.hypot(h.x - b.x, h.y - b.y)).toBeGreaterThan(Math.sqrt(h.coins) * 0.36 + 4);
+      for (const h of spec.heaps) expect(Math.hypot(h.x - b.x, h.y - b.y)).toBeGreaterThan(pileReach(h.coins) + 2);
       for (const l of cave.lamps) expect(Math.hypot(l.x - b.x, l.y - b.y)).toBeGreaterThan(4);
     }
     for (const b of cave.barrels) {
@@ -148,7 +148,11 @@ describe('the cells', () => {
     const walls = cave.spec.walls.length;
     expect(walls).toBeLessThanOrEqual(32);
     // a wall's tile is a wall's, and stands solid until it is down; the way out is neither
-    const shut = cave.solid(false, [], [true]);
+    const shut = cave.solid(
+      false,
+      [],
+      cave.spec.walls.map(() => true),
+    );
     cave.cells.forEach((c, t) => {
       if (c >= BRICK && c < EXIT) expect(shut[t]).toBe(0);
       if (c === EXIT) expect(shut[t]).toBe(1);

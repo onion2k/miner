@@ -39,7 +39,7 @@ describe('a cave’s capacity', () => {
     // room for every brick its walls can drop, and a barrel for each it stands
     const bricks = specOf(id).walls.reduce((n, _, w) => n + layBricks(buildCave(specOf(id)), w).length, 0);
     expect(cap.kinds[BRICK_KIND]).toBeGreaterThanOrEqual(bricks);
-    expect(cap.kinds[BARREL_KIND]).toBeGreaterThanOrEqual(specOf(id).barrels);
+    expect(cap.kinds[BARREL_KIND]).toBeGreaterThanOrEqual(specOf(id).barrels.length);
     // and a geode for each it stands, and every gem they hold
     expect(cap.kinds[GEODE_KIND]).toBeGreaterThanOrEqual(specOf(id).geodes?.count ?? 0);
   });

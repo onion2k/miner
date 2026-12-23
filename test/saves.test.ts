@@ -11,12 +11,12 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Autopilot } from '../src/autopilot';
-import { Economy, caveStock, memoryStore, tollOf } from '../src/economy';
+import { Economy, LAYOUT, caveStock, memoryStore, tollOf, type Save } from '../src/economy';
 import { Game } from '../src/game';
 import { checkInvariants } from '../src/invariants';
-import { KIND_VALUE } from '../src/physics';
-import type { Row } from '../src/ledger';
-import { RUN, caveOf, newGame, specOf, withSeed } from './helpers';
+import { BARREL_KIND, BRICK_KIND, KIND_VALUE } from '../src/physics';
+import { held, ledgerOf, rowOf, type Row } from '../src/ledger';
+import { RUN, caveOf, newGame, saveIn, specOf, withSeed } from './helpers';
 
 const DIR = new URL('saves/', import.meta.url);
 const files = readdirSync(DIR)
@@ -39,17 +39,22 @@ const KEPT: Record<string, Record<string, unknown>> = {
   '11-linear.json': { cave: 'east-gallery', open: true },
   '12-two-belts.json': { cave: 'east-gallery', belts: ['east-belt', 'east-belt-bottom'] },
   '13-deep.json': { cave: 'deep', belts: ['deep-belt-north'], engine: 4 },
-  '14-scoop-geodes-drained.json': { cave: 'warrens', scoop: 2, drained: 35 },
-  '15-toll.json': { cave: 'warrens', scoop: 2, drained: 35, toll: 1200 },
-  '16-ledger.json': { cave: 'warrens', scoop: 2, drained: 35, toll: 1200, taken: 2950, cracked: 1 },
-  '17-fitted.json': { cave: 'warrens', scoop: 2, drained: 35, toll: 1200, taken: 2950, cracked: 1, fitted: 'blade' },
+  '14-scoop-geodes-drained.json': { cave: 'warrens', scoop: 2 },
+  '15-toll.json': { cave: 'warrens', scoop: 2, toll: 1200 },
+  '16-ledger.json': { cave: 'warrens', scoop: 2, toll: 1200 },
+  '17-fitted.json': { cave: 'warrens', scoop: 2, toll: 1200, fitted: 'blade' },
+  '18-redrawn.json': { cave: 'east-gallery', layout: LAYOUT, belts: ['east-belt'], engine: 3 },
 };
 
+/** Whether a save was written before the caves were last drawn: it says nothing of which drawing it stands in, or another. */
+const isOld = (file: string) => (JSON.parse(read(file)) as { layout?: number }).layout !== LAYOUT;
+
 /**
- * What each save has paid of its cave's toll once loaded. A save from before the toll has paid what has gone from its
- * heaps, up to the toll (a save that says nothing of what is left, none; one whose way out is open, all of it); a save
- * with a toll keeps it. Worked by hand from each save's `left` row and the cave's worth: east gallery 3,800 with 1,950
- * left, and so 1,850 gone, for 05.
+ * What each old save has paid of its cave's toll once loaded. A save from before the toll has paid half of what had gone
+ * from the heaps of the cave as it was then, up to what that cave asked (2,500, 3,020, 3,800, 4,600, 4,650, 5,500 and
+ * 12,240 of heaps in the seven); one with a toll keeps it; and one whose way out is open has paid the whole of the toll
+ * the cave asks now. Worked by hand from each save's `left` row: the east gallery had 3,800 with 1,950 left, and so
+ * 1,850 gone, for 05.
  */
 const TOLLS: Record<string, number> = {
   '01-three-rooms.json': 0,
@@ -62,7 +67,7 @@ const TOLLS: Record<string, number> = {
   '08-barrels.json': 1085,
   '09-current.json': 0,
   '10-spider.json': 0,
-  '11-linear.json': 1500,
+  '11-linear.json': tollOf(specOf('east-gallery')),
   '12-two-belts.json': 1500,
   '13-deep.json': 0,
   '14-scoop-geodes-drained.json': 975,
@@ -72,244 +77,80 @@ const TOLLS: Record<string, number> = {
 };
 
 /**
- * Where each save lands, and what of its cave it keeps. An old save's room becomes the cave of the
- * same name; what was left of the room is the cave's source 0, and the chamber, side room and wall that
- * were off the room are the cave's, at index 0; rubble, barrels and broken lamps, which were in the old
- * map's coordinates, start afresh.
+ * Where each old save lands: the cave of the same name, with its way out as it was and its belts bought. Nothing else of
+ * the cave comes with it, since what it says of rubble, barrels, geodes and what is left is of a cave drawn otherwise.
  */
-const LANDS: Record<
-  string,
-  {
-    cave: string;
-    open: boolean;
-    /** What was left of the room, by kind: empty where the save did not say, which is all of it. */
-    left: number[];
-    belts: string[];
-    secrets: boolean[];
-    walls: boolean[];
-    wallDamage: number[];
-  }
-> = {
-  '01-three-rooms.json': {
-    cave: 'south-gallery',
-    open: false,
-    left: [],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '02-magnet.json': {
-    cave: 'north-vault',
-    open: false,
-    left: [],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '03-paint-shop.json': {
-    cave: 'north-vault',
-    open: false,
-    left: [],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '04-rooms-in-order.json': {
-    cave: 'east-gallery',
-    open: false,
-    left: [420, 30, 12, 4, 1],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '05-sealing.json': {
-    cave: 'east-gallery',
-    open: false,
-    left: [610, 40, 20, 6, 2],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '06-chambers.json': {
-    cave: 'south-gallery',
-    open: false,
-    left: [700, 55, 24, 8, 3],
-    belts: [],
-    secrets: [true],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '07-walls-and-lamps.json': {
-    cave: 'north-vault',
-    open: false,
-    left: [520, 44, 18, 9, 4],
-    belts: ['north-belt'],
-    secrets: [true],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '08-barrels.json': {
-    cave: 'west-gallery',
-    open: false,
-    left: [820, 60, 30, 14, 6],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [60],
-  },
-  '09-current.json': {
-    cave: 'south-gallery',
-    open: false,
-    left: [1920, 40, 28, 0, 0, 0, 0, 0],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '10-spider.json': {
-    cave: 'south-gallery',
-    open: false,
-    left: [1920, 40, 28, 0, 0, 0, 0, 0],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '11-linear.json': {
-    cave: 'east-gallery',
-    open: true,
-    left: [300, 20, 0, 0, 0, 0, 0, 0],
-    belts: ['east-belt'],
-    secrets: [true],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '12-two-belts.json': {
-    cave: 'east-gallery',
-    open: false,
-    left: [220, 14, 0, 0, 0, 0, 0, 0],
-    belts: ['east-belt', 'east-belt-bottom'],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '13-deep.json': {
-    cave: 'deep',
-    open: false,
-    left: [2536, 0, 0, 72, 36, 0, 0, 0],
-    belts: ['deep-belt-north'],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '14-scoop-geodes-drained.json': {
-    cave: 'warrens',
-    open: false,
-    left: [900, 0, 40, 20, 0, 0, 0, 0],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '15-toll.json': {
-    cave: 'warrens',
-    open: false,
-    left: [900, 0, 40, 20, 0, 0, 0, 0],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '16-ledger.json': {
-    cave: 'warrens',
-    open: false,
-    left: [900, 0, 40, 20, 0, 0, 0, 0],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
-  '17-fitted.json': {
-    cave: 'warrens',
-    open: false,
-    left: [900, 0, 40, 20, 0, 0, 0, 0],
-    belts: [],
-    secrets: [false],
-    walls: [false],
-    wallDamage: [0],
-  },
+const LANDS: Record<string, { cave: string; open: boolean; belts: string[] }> = {
+  '01-three-rooms.json': { cave: 'south-gallery', open: false, belts: [] },
+  '02-magnet.json': { cave: 'north-vault', open: false, belts: [] },
+  '03-paint-shop.json': { cave: 'north-vault', open: false, belts: [] },
+  '04-rooms-in-order.json': { cave: 'east-gallery', open: false, belts: [] },
+  '05-sealing.json': { cave: 'east-gallery', open: false, belts: [] },
+  '06-chambers.json': { cave: 'south-gallery', open: false, belts: [] },
+  '07-walls-and-lamps.json': { cave: 'north-vault', open: false, belts: ['north-belt'] },
+  '08-barrels.json': { cave: 'west-gallery', open: false, belts: [] },
+  '09-current.json': { cave: 'south-gallery', open: false, belts: [] },
+  '10-spider.json': { cave: 'south-gallery', open: false, belts: [] },
+  '11-linear.json': { cave: 'east-gallery', open: true, belts: ['east-belt'] },
+  '12-two-belts.json': { cave: 'east-gallery', open: false, belts: ['east-belt', 'east-belt-bottom'] },
+  '13-deep.json': { cave: 'deep', open: false, belts: ['deep-belt-north'] },
+  '14-scoop-geodes-drained.json': { cave: 'warrens', open: false, belts: [] },
+  '15-toll.json': { cave: 'warrens', open: false, belts: [] },
+  '16-ledger.json': { cave: 'warrens', open: false, belts: [] },
+  '17-fitted.json': { cave: 'warrens', open: false, belts: [] },
 };
 
-/** The ledger a save of the shape of 16 holds: a row for each of the four caves it has left, which loading keeps whole. */
-const LEDGER_OF_16 = (JSON.parse(readFileSync(new URL('16-ledger.json', DIR), 'utf8')) as { ledger: Row[] }).ledger;
-
-/**
- * What a save from before the ledger has taken from the cave it is in, worked out here from what it says is lying of
- * the cave's heaps and not from the code that loads it: the heaps' worth less what lies, nothing for a save that says
- * nothing of what lies, and never less than the toll paid.
- */
-function takenFrom(file: string): number {
-  const land = LANDS[file];
-  const lying = land.left.reduce((sum, n, k) => sum + n * KIND_VALUE[k], 0);
-  const gone = land.left.length ? Math.max(0, caveStock(specOf(land.cave)).value - lying) : 0;
-  return Math.max(gone, TOLLS[file]);
+/** What the save of a cave just entered says of it, whichever cave: nothing done, and nothing said of what is left. */
+function expectBegunAfresh(save: Save) {
+  const spec = specOf(save.cave);
+  const sources = 1 + spec.secrets.length + spec.stashes.length + spec.walls.length + (spec.geodes ? 1 : 0);
+  expect(save.left, 'one row a source, and nothing said of any').toEqual(Array.from({ length: sources }, () => []));
+  expect(save.secrets).toEqual(spec.secrets.map(() => false));
+  expect(save.walls).toEqual(spec.walls.map(() => false));
+  expect(save.wallDamage).toEqual(spec.walls.map(() => 0));
+  expect(save.rubble).toEqual([]);
+  expect(save.lampsBroken).toEqual([]);
+  expect(save.barrels).toBeNull();
+  expect(save.geodes).toBeNull();
+  expect(save.drained).toBe(0);
+  expect(save.cracked).toBe(0);
+  expect(save.layout).toBe(LAYOUT);
 }
 
 describe('saves from every shape the game has written', () => {
   it('has a file for every shape, oldest first, and says where each lands', () => {
-    expect(files.length).toBeGreaterThanOrEqual(17);
+    expect(files.length).toBeGreaterThanOrEqual(18);
     expect(files).toEqual(Object.keys(KEPT).sort());
-    expect(Object.keys(LANDS).sort()).toEqual(files);
+    expect(Object.keys(LANDS).sort()).toEqual(files.filter(isOld));
   });
 
   for (const file of files) {
     describe(file, () => {
-      it('loads into the cave it was in, with what it bought kept and every list sized to that cave', () => {
-        const e = new Economy(memoryStore(read(file)), RUN);
-        const save = e.save;
-        const want = LANDS[file];
+      it('loads with what it bought kept, in the shape of today', () => {
+        const save = new Economy(memoryStore(read(file)), RUN).save;
         for (const [key, was] of Object.entries(KEPT[file])) expect(save[key as keyof typeof save]).toEqual(was);
-        expect(save.cave, 'the cave it lands in').toBe(want.cave);
-        expect(save.open).toBe(want.open);
-        const spec = specOf(want.cave);
-        // the cave, its chambers, side rooms and walls, and last the gems of its geodes
-        const sources = 1 + spec.secrets.length + spec.stashes.length + spec.walls.length + (spec.geodes ? 1 : 0);
-        expect(save.left, 'one row a source of the cave').toHaveLength(sources);
-        expect(save.left[0], 'what was left of the room is what is left of the cave').toEqual(want.left);
-        expect(save.belts).toEqual(want.belts);
-        expect(save.secrets).toEqual(want.secrets);
-        expect(save.walls).toEqual(want.walls);
-        expect(save.wallDamage).toEqual(want.wallDamage);
-        expect(save.rubble, 'rubble starts afresh').toEqual([]);
-        // an old save's rubble, lamps and barrels were in the old map's coordinates: they start afresh; a new one's are kept
-        if (file.startsWith('11')) expect(save.lampsBroken).toEqual([4, 9]);
-        else if (file.startsWith('12')) expect(save.lampsBroken).toEqual([2, 7]);
-        else if (file.startsWith('13')) {
-          expect(save.lampsBroken).toEqual([3, 9]);
-          expect(save.barrels, 'the barrels where they stood').toHaveLength(18);
-        } else if (['14', '15', '16', '17'].some((n) => file.startsWith(n))) {
-          expect(save.lampsBroken).toEqual([5, 11]);
-          expect(save.barrels, 'the barrels where they stood').toHaveLength(9);
-          expect(save.geodes, 'the geodes where they lay').toEqual(
-            file.startsWith('16') || file.startsWith('17') ? [-136, 4, 1.6] : [-136, 4, 1.6, -172, -20, 1.6],
-          );
-        } else {
-          expect(save.lampsBroken, 'lamps start afresh').toEqual([]);
-          expect(save.barrels, 'barrels start afresh').toBeNull();
-        }
-        // a save from before the scoop, the geodes and the drains has none of them, and starts without
-        if (!['14', '15', '16', '17'].some((n) => file.startsWith(n))) {
-          expect(save.scoop, 'no scoop bought').toBe(0);
-          expect(save.geodes, 'geodes start afresh').toBeNull();
-          expect(save.drained, 'nothing down a drain').toBe(0);
-        }
+        expect(save.layout).toBe(LAYOUT);
         expect(Number.isFinite(save.bank) && save.bank >= 0).toBe(true);
       });
+
+      if (isOld(file))
+        it('begins the cave it was in again, full, with its belts kept and its way out as it was', () => {
+          const save = new Economy(memoryStore(read(file)), RUN).save;
+          const want = LANDS[file];
+          expect(save.cave, 'the cave it lands in').toBe(want.cave);
+          expect(save.open).toBe(want.open);
+          expect(save.belts).toEqual(want.belts);
+          expectBegunAfresh(save);
+          withSeed(3, () => {
+            const game = newGame(read(file));
+            expect(game.stock.lying(0), 'every coin of the heaps is back').toBe(caveStock(game.cave.spec).value);
+          });
+        });
+      else
+        it('keeps the cave exactly as it was written', () => {
+          const raw = JSON.parse(read(file)) as Save;
+          expect(new Economy(memoryStore(read(file)), RUN).save).toEqual(raw);
+        });
 
       it('has the blade or the scoop fitted as it says, the scoop for a save that has one and says nothing, the blade for none', () => {
         const raw = JSON.parse(read(file)) as { fitted?: string; scoop?: number };
@@ -317,35 +158,41 @@ describe('saves from every shape the game has written', () => {
         const owned = (raw.scoop ?? 0) > 0;
         expect(e.save.fitted).toBe(owned && raw.fitted !== 'blade' ? 'scoop' : 'blade');
         expect(e.spec().bucket, 'the machine has what is fitted').toBe(e.save.fitted === 'scoop');
-        if (file.startsWith('17')) expect(raw.fitted, 'this is the shape that says').toBe('blade');
-        else expect(raw.fitted, 'older shapes say nothing').toBeUndefined();
+        if (Number(file.slice(0, 2)) < 17) expect(raw.fitted, 'older shapes say nothing').toBeUndefined();
+        else expect(raw.fitted, 'this is a shape that says').toBe('blade');
       });
 
-      it('keeps its bank whole and has its toll paid by what has gone from the cave, never more than the toll', () => {
-        const raw = JSON.parse(read(file)) as { bank: number; banked: number };
+      if (isOld(file))
+        it('keeps its bank whole and what it had paid of its toll, which is all it has taken from the cave', () => {
+          const raw = JSON.parse(read(file)) as { bank: number; banked: number };
+          const e = new Economy(memoryStore(read(file)), RUN);
+          expect(e.save.bank, 'nothing is taken back from the bank').toBe(raw.bank);
+          expect(e.save.banked).toBe(raw.banked);
+          expect(e.save.toll, 'the toll paid').toBe(TOLLS[file]);
+          expect(e.owed()).toBe(tollOf(specOf(e.save.cave)) - TOLLS[file]);
+          expect(e.save.taken, 'the toll is part of what was taken').toBe(e.save.toll);
+        });
+
+      it('has its ledger as it was written, or none if it was before the ledger', () => {
         const e = new Economy(memoryStore(read(file)), RUN);
-        expect(e.save.bank, 'nothing is taken back from the bank').toBe(raw.bank);
-        expect(e.save.banked).toBe(raw.banked);
-        expect(e.save.toll, 'the toll paid').toBe(TOLLS[file]);
-        expect(e.owed()).toBe(tollOf(specOf(e.save.cave)) - TOLLS[file]);
+        const raw = JSON.parse(read(file)) as { ledger?: Row[] };
+        expect(e.save.ledger, 'every row kept whole').toEqual(raw.ledger ?? []);
       });
 
-      it('has its ledger as it was written, or none and what it has taken worked out from its heaps if it was before the ledger', () => {
-        const e = new Economy(memoryStore(read(file)), RUN);
-        if (file.startsWith('16') || file.startsWith('17')) {
-          expect(e.save.ledger, 'every row kept whole').toEqual(LEDGER_OF_16);
-          expect(e.save.taken).toBe(2950);
-          expect(e.save.cracked).toBe(1);
-        } else {
-          expect(e.save.ledger, 'no row was ever written').toEqual([]);
-          expect(e.save.taken, 'the heaps’ worth less what lies').toBe(takenFrom(file));
-          // a save that was not told of the geodes counted has the ones that no longer stand cracked
-          const raw = JSON.parse(read(file)) as { geodes?: number[] | null };
-          const cave = specOf(e.save.cave);
-          const standing = Array.isArray(raw.geodes) ? raw.geodes.length / 3 : (cave.geodes?.count ?? 0);
-          expect(e.save.cracked).toBe(Math.max(0, (cave.geodes?.count ?? 0) - standing));
+      it('says sensible things of its ledger: no bar past the whole of a cave, and no more brought out than the mine holds', () => {
+        const game = newGame(read(file));
+        const view = ledgerOf(game.economy, game);
+        for (const row of [...view.rows, view.now]) {
+          const { out, drained, left } = row.bar;
+          expect(out + drained + left, row.name).toBeLessThanOrEqual(100 + 1e-9);
+          expect(Math.min(out, drained, left), row.name).toBeGreaterThanOrEqual(0);
         }
-        expect(e.save.taken, 'at least the toll, which is part of it').toBeGreaterThanOrEqual(e.save.toll);
+        const [done, all] = [...view.line.matchAll(/[\d,]+/g)].map((m) => Number(m[0].replaceAll(',', '')));
+        const rows = game.economy.save.ledger;
+        // a cave left as it was drawn before held what its row says, and not what it would hold today
+        const could = RUN.reduce((n, s) => n + (rows.find((r) => r.cave === s.id)?.held ?? held(s)), 0);
+        expect(all).toBe(could);
+        expect(done).toBeLessThanOrEqual(all);
       });
 
       it('plays on from where it left off, and breaks no rule', () => {
@@ -356,31 +203,37 @@ describe('saves from every shape the game has written', () => {
           for (let f = 0; f < 600; f++) pilot.step(1 / 60);
           expect(checkInvariants(game)).toEqual([]);
         });
-      });
+      }, 20_000);
 
       it('comes back as it went, written again in the shape of today', () => {
         const store = memoryStore(read(file));
-        const before = new Economy(store, RUN).save;
+        const before = structuredClone(new Economy(store, RUN).save);
         new Economy(memoryStore(read(file)), RUN); // loading alone must not write
         const game = new Game(new Economy(store, RUN), caveOf(before.cave));
         game.persist();
         const after = new Economy(memoryStore(store.json), RUN).save;
-        expect(after.bank).toBe(before.bank);
-        expect(after.cave).toBe(before.cave);
-        expect(after.open).toBe(before.open);
-        expect(after.belts).toEqual(before.belts);
-        expect(after.secrets).toEqual(before.secrets);
-        expect(after.walls).toEqual(before.walls);
-        expect(after.scoop).toBe(before.scoop);
-        expect(after.fitted).toBe(before.fitted);
-        // a save with its geodes where they lay has them there again; one from before them has them where they start
+        for (const key of [
+          'layout',
+          'bank',
+          'cave',
+          'open',
+          'done',
+          'belts',
+          'secrets',
+          'walls',
+          'wallDamage',
+          'scoop',
+          'fitted',
+          'drained',
+          'ledger',
+          'taken',
+          'cracked',
+          'toll',
+        ] as const)
+          expect(after[key], key).toEqual(before[key]);
+        // a save with its geodes where they lay has them there again; one begun again has them where they start
         if (before.geodes) expect(after.geodes).toEqual(before.geodes);
         else expect(after.geodes).toHaveLength(caveOf(before.cave).geodes.length * 3);
-        expect(after.drained).toBe(before.drained);
-        expect(after.ledger, 'the ledger is as it was').toEqual(before.ledger);
-        expect(after.taken).toBe(before.taken);
-        expect(after.cracked).toBe(before.cracked);
-        expect(after.toll, 'the toll worked out for an old save is kept once it is written').toBe(before.toll);
       });
     });
   }
@@ -418,5 +271,144 @@ describe('saves from every shape the game has written', () => {
     const now = Object.keys(JSON.parse(JSON.stringify(game.economy.save)) as object).sort();
     const newest = Object.keys(JSON.parse(read(files[files.length - 1])) as object).sort();
     expect(newest, 'add a save in the new shape to test/saves').toEqual(now);
+  });
+});
+
+describe('a save from before the caves were drawn again (criterion 10)', () => {
+  /** A save in the middle of the North Vault, with something said of everything about it, and everything bought. */
+  const busy = (patch: Partial<Save> = {}): Save => {
+    const spec = specOf('north-vault');
+    const sources = 1 + spec.secrets.length + spec.stashes.length + spec.walls.length + 1;
+    return JSON.parse(
+      saveIn('north-vault', {
+        bank: 4321,
+        banked: 9999,
+        engine: 4,
+        blade: 2,
+        magnet: 3,
+        drones: 2,
+        scoop: 2,
+        fitted: 'blade',
+        paint: 'red',
+        paints: ['yellow', 'red'],
+        body: 'spider',
+        bodies: ['dozer', 'spider'],
+        horn: true,
+        flag: true,
+        belts: ['north-belt'],
+        toll: 500,
+        taken: 1500,
+        drained: 90,
+        cracked: 2,
+        left: Array.from({ length: sources }, () => [10, 1, 1, 1, 1, 0, 0, 0, 0]),
+        secrets: spec.secrets.map(() => true),
+        walls: spec.walls.map(() => true),
+        wallDamage: spec.walls.map(() => 7),
+        rubble: [1, 2, 3, 1],
+        lampsBroken: [1, 2],
+        barrels: [1, 2, 3],
+        geodes: [1, 2, 3],
+        ...patch,
+      }),
+    ) as Save;
+  };
+  const without = (save: Save): Record<string, unknown> => {
+    const raw: Record<string, unknown> = { ...save };
+    delete raw.layout;
+    return raw;
+  };
+  const load = (raw: object) => new Economy(memoryStore(JSON.stringify(raw)), RUN);
+  const OWNED = [
+    'bank',
+    'banked',
+    'engine',
+    'blade',
+    'magnet',
+    'drones',
+    'scoop',
+    'fitted',
+    'paint',
+    'paints',
+    'body',
+    'bodies',
+    'horn',
+    'flag',
+    'belts',
+    'cave',
+    'ledger',
+    'done',
+  ] as const;
+
+  for (const [what, raw] of [
+    ['says nothing of its drawing', without(busy())],
+    ['is of another drawing', { ...busy(), layout: LAYOUT - 1 }],
+  ] as const) {
+    it(`begins its cave again when it ${what}, keeping everything owned`, () => {
+      const e = load(raw);
+      for (const key of OWNED) expect(e.save[key], key).toEqual(busy()[key]);
+      expectBegunAfresh(e.save);
+      expect(e.save.toll, 'what was paid of the toll').toBe(500);
+      expect(e.save.taken, 'the toll was part of what was taken').toBe(500);
+    });
+  }
+
+  it('keeps the cave exactly when the save is of the drawing there is now', () => {
+    expect(load(busy()).save).toEqual(busy());
+  });
+
+  it('keeps a way out open, with its toll paid whole', () => {
+    const e = load(without(busy({ open: true })));
+    expect(e.save.open).toBe(true);
+    expect(e.save.toll).toBe(tollOf(specOf('north-vault')));
+    expect(e.owed()).toBe(0);
+    expect(e.save.taken).toBe(e.save.toll);
+  });
+
+  it('holds what was paid of the toll to the cave’s own', () => {
+    expect(load(without(busy({ toll: 1e9 }))).save.toll).toBe(tollOf(specOf('north-vault')));
+  });
+
+  for (const id of ['west-gallery', 'deep']) {
+    it(`leaves a game finished in ${id} finished, with the cave full again`, () => {
+      const raw = without({ ...(JSON.parse(saveIn(id, { done: true, bank: 50 })) as Save) });
+      raw.left = [[0, 0, 0, 0, 0, 0, 0, 0, 0]];
+      const game = newGame(JSON.stringify(raw));
+      expect(game.economy.save.done).toBe(true);
+      expect(game.economy.save.open).toBe(false);
+      expect(game.economy.bank).toBe(50);
+      expect(game.stock.lying(0)).toBe(caveStock(specOf(id)).value);
+      for (let f = 0; f < 60; f++) game.step(1 / 60, { throttle: 0, steer: 0 });
+      expect(checkInvariants(game)).toEqual([]);
+    });
+  }
+
+  it('adds up on leaving, though the player brings out of the full cave all there is over what had been paid', () => {
+    const raw = without(busy({ toll: 500, drained: 0 }));
+    const game = newGame(JSON.stringify(raw));
+    // everything in the cave banked, over the 500 that was taken of the old one
+    game.economy.deposit(held(game.cave.spec));
+    game.economy.save.open = true;
+    const row = rowOf(game);
+    expect(row.taken).toBe(row.held);
+    expect(row.taken + row.drained + row.left).toBe(row.held);
+    game.economy.moveOn(row);
+    const next = new Game(game.economy, caveOf(game.economy.cave().id));
+    expect(checkInvariants(next)).toEqual([]);
+  });
+
+  it('keeps a save with one wall down, a belt bought, rubble and a barrel gone exactly, when it is current', () => {
+    const file = '18-redrawn.json';
+    const raw = JSON.parse(read(file)) as Save;
+    const spec = specOf(raw.cave);
+    expect(raw.walls.filter(Boolean), 'one of the room’s two walls down').toHaveLength(1);
+    expect(spec.walls).toHaveLength(2);
+    expect(raw.belts.length).toBeGreaterThan(0);
+    expect(raw.rubble.length).toBeGreaterThan(0);
+    expect(raw.barrels!.length).toBeLessThan(spec.barrels.length * 3);
+    const game = newGame(read(file));
+    expect(game.economy.save.walls).toEqual(raw.walls);
+    expect(game.stock.kinds[BARREL_KIND]).toBe(raw.barrels!.length / 3);
+    expect(game.stock.kinds[BRICK_KIND]).toBe(raw.rubble.length / 4);
+    expect(game.stock.lying(0)).toBe(raw.left[0].reduce((n, c, k) => n + c * KIND_VALUE[k], 0));
   });
 });

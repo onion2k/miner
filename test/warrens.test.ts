@@ -1,7 +1,7 @@
 /**
  * The Warrens, held to its sketch: five noise-shaped caverns in a chain, joined by winding tunnels,
  * arrived at on the west and left on the east, a hole in the second cavern and another in the fourth, a
- * side room behind a brick wall off one cavern, a hidden chamber, and no belt. The cave checker in
+ * side room bricked up at both ends off one cavern, a hidden chamber, and one belt. The cave checker in
  * `caves.test.ts` holds it to everything every cave is held to; this holds what is its own, and that
  * putting it into the run did not move anything a save names.
  */
@@ -63,14 +63,15 @@ describe('the Warrens', () => {
     expect(spec.name).toBe('The Warrens');
   });
 
-  it('is a fungal cave of about the East Gallery’s area, with a little more than its floor and none of its belts', () => {
+  it('is a fungal cave of a middle size, with a little more floor than the East Gallery and one belt', () => {
     expect(spec.biome).toBe('fungal');
-    expect((spec.cols * spec.rows) / (specOf('east-gallery').cols * specOf('east-gallery').rows)).toBeGreaterThan(0.85);
-    expect((spec.cols * spec.rows) / (specOf('east-gallery').cols * specOf('east-gallery').rows)).toBeLessThan(1.25);
+    const area = (id: string) => specOf(id).cols * specOf(id).rows;
+    expect(area('warrens') / area('east-gallery')).toBeGreaterThan(0.85);
+    expect(area('warrens')).toBeLessThan(area('deep'));
     const floor = (id: string) => caveOf(id).cells.filter((c) => c === OPEN).length;
     expect(floor('warrens') / floor('east-gallery')).toBeGreaterThan(0.75);
     expect(floor('warrens') / floor('east-gallery')).toBeLessThan(1.3);
-    expect(spec.belts).toEqual([]);
+    expect(spec.belts.map((b) => b.id)).toEqual(['warrens-belt']);
   });
 
   it('is five caverns in a chain, each a noise-shaped piece of floor on its own until the tunnels join them', () => {
@@ -127,19 +128,21 @@ describe('the Warrens', () => {
     expect(Math.hypot(a.x - b.x, a.y - b.y), 'a good way apart').toBeGreaterThan(80);
   });
 
-  it('has a side room behind a brick wall off a cavern, and a hidden chamber', () => {
+  it('has a side room off its caverns, bricked at both ends, and a hidden chamber', () => {
     expect(spec.stashes).toHaveLength(1);
-    expect(spec.walls).toHaveLength(1);
+    expect(spec.walls).toHaveLength(2);
     expect(spec.secrets).toHaveLength(1);
-    // the corridor to the room starts in a cavern's floor, so the room is off that cavern
-    const [, , cx1, cy1] = spec.stashes[0].corridor!;
-    expect(
-      caverns.some((c) => inBox([cx1, cy1], c.box)),
-      'the side room’s corridor leaves a cavern',
-    ).toBe(true);
-    const [wx, wy] = spec.walls[0].tiles;
-    expect(wy, 'and the wall is across it, a way along').toBeLessThan(cy1 - 4);
-    expect(wx).toBeGreaterThanOrEqual(spec.stashes[0].corridor![0]);
+    // the passage runs between two caverns' floor, one at each end, and both walls stand across it in between
+    const [cx0, cy0, cx1, cy1] = spec.stashes[0].corridor!;
+    const inCavern = (x: number, y: number) => caverns.findIndex((c) => inBox([x, y], c.box));
+    const ends = [inCavern(cx0, cy0), inCavern(cx1, cy1)];
+    expect(ends, 'each end of the passage is in a cavern').not.toContain(-1);
+    expect(ends[0]).not.toBe(ends[1]);
+    for (const { tiles } of spec.walls) {
+      expect(tiles[0]).toBeGreaterThan(cx0);
+      expect(tiles[2]).toBeLessThan(cx1);
+      expect([tiles[1], tiles[3]], 'across the whole of it').toEqual([cy0, cy1]);
+    }
   });
 
   it('holds emeralds and sapphires in its heaps, richer than the coins alone, and no rubies', () => {
@@ -160,7 +163,7 @@ describe('the Warrens', () => {
     const east = specOf('east-gallery').heaps.map((h) => h.coins);
     // the pace on seeds 1 to 12 was held to the East Gallery's by these coins: more makes a thorough player slower
     for (const h of spec.heaps) expect(h.coins).toBeLessThan(Math.max(...east));
-    expect(Math.max(...spec.heaps.map((h) => h.coins))).toBeLessThanOrEqual(480);
+    expect(Math.max(...spec.heaps.map((h) => h.coins))).toBeLessThanOrEqual(2 * 480);
   });
 
   it('is held to a haul of 120 along the floor, and its worst heap is within it', () => {

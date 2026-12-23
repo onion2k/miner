@@ -114,7 +114,9 @@ describe('edge cases, in every cave with a drain', () => {
       const game = gameIn(id);
       const [bx, by] = onIt(c, 8);
       for (let n = 0; n < 12; n++) put(game, aCoin(game, n), bx + (n % 4) - 1.5, by + ((n / 4) | 0) - 1, 0.6);
-      const barrel = game.stock.spawnBarrel(bx + 1.5, by + 4, 1.2);
+      // beside them and a fair way off: the blast throws coins toward the hole, and from further off only as far as the
+      // current's own width, where in the East Gallery from close by they would clear the lava altogether
+      const barrel = game.stock.spawnBarrel(bx + 17, by, 1.2);
       game.barrels.light(barrel, 0.05);
       for (let f = 0; f < 60 * 12; f++) game.step(DT, still);
       expect(game.economy.save.drained, 'what the blast threw on the current went down it').toBeGreaterThan(0);

@@ -7,11 +7,11 @@
  *
  * North is up. Rock is dark, floor pale; the way in is tinted blue and the
  * way out red, with a line across it where going past leaves the cave; holes
- * are black rings, heaps gold discs as big as they spread, belts green,
+ * are black rings, piles gold, lighter the higher they stand, belts green,
  * currents the colour of what flows (water blue, lava orange, ice pale) with a
  * bar across the end where they run into a hole, and each drain a dark disc
  * ringed in its flow's colour, brick walls orange, hidden chambers purple, lamps white dots, barrels
- * brown, the vein magenta and the cracks cyan. No image library: the PNG is
+ * red, the vein magenta and the cracks cyan. No image library: the PNG is
  * written here, from the tiles, with zlib from Node.
  *
  * It also says, for each cave, how far each heap is to push against the
@@ -33,6 +33,7 @@ import {
 } from '../src/cave';
 import { drainOf } from '../src/currents';
 import { RUN } from '../src/caves';
+import { PILE_LAYERS, PILE_STEP, pileReach } from '../src/pile';
 import { HAUL_LIMIT, haulField, haulOf } from './hauls';
 
 // ---- a PNG, from pixels ----
@@ -163,9 +164,33 @@ export function drawCave(cave: Cave, scale = 7): { width: number; height: number
         set(tx * scale + dx, y0 + dy, colour.map((k) => (dx && dy ? k : k * 0.9)) as Rgb);
   }
 
-  // the belts, holes, heaps, vein and cracks, and the lamps and barrels
-  for (const { spec: b } of spec.belts)
-    line(b.x0, b.y0, b.x1, b.y1, [40, 150, 70], Math.max(1, Math.round((b.width / TILE) * scale * 0.5)), 0.85);
+  // the piles, first, so that a belt is seen to go through one: a shade lighter for each layer up, and none of it on rock
+  for (const h of spec.heaps) {
+    const reach = pileReach(h.coins);
+    for (let layer = 0; layer < PILE_LAYERS; layer++) {
+      const r = reach - layer * PILE_STEP;
+      for (let y = h.y - r; y <= h.y + r; y += TILE / scale / 2)
+        for (let x = h.x - r; x <= h.x + r; x += TILE / scale / 2) {
+          if (Math.hypot(x - h.x, y - h.y) > r) continue;
+          const t = Math.floor((y - originY) / TILE) * cols + Math.floor((x - originX) / TILE);
+          if (cave.cells[t] === OPEN) set(px(x), py(y), [176 + layer * 14, 124 + layer * 20, 20 + layer * 14]);
+        }
+    }
+  }
+  // the belts, holes, vein and cracks, and the lamps and barrels
+  for (const { spec: b } of spec.belts) {
+    // a tint over all of it, once to a pixel, so that the pile it goes through shows
+    const len = Math.hypot(b.x1 - b.x0, b.y1 - b.y0),
+      ux = (b.x1 - b.x0) / len,
+      uy = (b.y1 - b.y0) / len;
+    for (let j = 0; j < height; j++)
+      for (let i = 0; i < width; i++) {
+        const dx = originX + (i / scale) * TILE - b.x0,
+          dy = originY + ((height - j) / scale) * TILE - b.y0;
+        const along = dx * ux + dy * uy;
+        if (along >= 0 && along <= len && Math.abs(dy * ux - dx * uy) <= b.width / 2) set(i, j, [40, 150, 70], 0.5);
+      }
+  }
   for (const c of cave.currents) {
     line(c.x0, c.y0, c.x1, c.y1, FLOWS[c.flow], Math.max(1, Math.round((c.width / TILE) * scale * 0.5)), 0.9);
     // a bar across its end, and an arrow's head on it, so the way it runs can be read
@@ -189,8 +214,7 @@ export function drawCave(cave: Cave, scale = 7): { width: number; height: number
     ring(d.x, d.y, d.radius * (scale / TILE) + 1, FLOWS[flow]);
   }
   for (const l of cave.lamps) disc(l.x, l.y, 1.5, [255, 255, 255]);
-  for (const b of cave.barrels) disc(b.x, b.y, 3, [120, 70, 30]);
-  spec.heaps.forEach((h) => disc(h.x, h.y, (Math.sqrt(h.coins) * 0.36 + 1.5) * (scale / TILE), [230, 180, 30], 0.85));
+  for (const b of cave.barrels) disc(b.x, b.y, 4, [190, 40, 30]);
   for (const h of spec.holes) {
     disc(h.x, h.y, h.radius * (scale / TILE), [0, 0, 0]);
     ring(h.x, h.y, h.radius * (scale / TILE) + 1, [255, 255, 255]);
@@ -220,14 +244,16 @@ export function drawCave(cave: Cave, scale = 7): { width: number; height: number
   }
 
   // what to say of it
-  const field = haulField(cave);
+  const field = haulField(cave),
+    round = haulField(cave, true);
   const limit = HAUL_LIMIT[spec.id];
   const notes = [`${spec.id}: ${cols} x ${rows} tiles, ${spec.biome ?? 'plain'}, haul limit ${limit}`];
   spec.heaps.forEach((h, k) => {
-    const haul = haulOf(cave, field, k);
+    const haul = haulOf(cave, field, k),
+      long = haulOf(cave, round, k);
     const straight = Math.hypot(h.x - spec.holes[0].x, h.y - spec.holes[0].y);
     notes.push(
-      `  heap ${k} at ${h.x},${h.y}: ${haul.toFixed(0)} along the floor, ${straight.toFixed(0)} straight${haul > limit ? '  OVER' : ''}`,
+      `  heap ${k} at ${h.x},${h.y}: ${haul.toFixed(0)} along the floor${long > haul + 1 ? `, ${long.toFixed(0)} with the walls standing` : ''}, ${straight.toFixed(0)} straight${haul > limit ? '  OVER' : ''}`,
     );
   });
   for (const c of cave.currents)

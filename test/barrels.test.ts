@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BLAST_RADIUS, Barrels, FUSE } from '../src/barrels';
-import { BARREL_KIND, KIND_RADIUS, makeWorld, type Pusher, type World } from '../src/physics';
+import { BARREL_KIND, BRICK_KIND, GEODE_KIND, KIND_RADIUS, makeWorld, type Pusher, type World } from '../src/physics';
 import { TEST_BODIES, caveOf } from './helpers';
 
 /** The Hollow, where the hole is at the origin and the floor is open all round it. */
@@ -108,5 +108,83 @@ describe('the barrels', () => {
     expect(barrels.update(FUSE + 1, () => {})).toEqual([]);
     expect(barrels.lit).toEqual([]);
     expect(w.alive[coin]).toBe(1);
+  });
+});
+
+describe('a barrel with a way out to be found', () => {
+  /** The way out is north, wherever the barrel is. */
+  const north = (): [number, number] => [0, 1];
+  /** A coin `d` east of a barrel at (-30, 10), as high as the blast is, and what a blast there gives it. */
+  const thrownAt = (d: number, kind = 0, wayOut: (x: number, y: number) => [number, number] | null = north) => {
+    const w = world();
+    const i = w.spawn(kind, -30 + d, 10, 1);
+    const barrels = new Barrels(w);
+    const thrown = barrels.blast(-30, 10, 1, wayOut);
+    return { thrown, i, barrels, vx: w.vx[i], vy: w.vy[i], vz: w.vz[i] };
+  };
+
+  it('throws loose coins and gems the way out, further off than it would otherwise, and a little out from itself', () => {
+    for (const [kind, d] of [
+      [0, 4],
+      [0, 18],
+      [1, 18],
+      [5, 18],
+    ]) {
+      const near = 1 - d / 22;
+      const { thrown, vx, vy, vz } = thrownAt(d, kind);
+      expect(thrown, `kind ${kind} at ${d}`).toBe(1);
+      expect(vy).toBeCloseTo(90 * near, 3);
+      expect(vx).toBeCloseTo(30 * near, 3);
+      expect(vz).toBeCloseTo(16 * near + 2, 3);
+    }
+    expect(thrownAt(23).thrown).toBe(0);
+  });
+
+  it('throws everything else as it would with none: bricks, geodes and barrels, out from itself and no further', () => {
+    for (const kind of [BRICK_KIND, GEODE_KIND, BARREL_KIND]) {
+      const near = 1 - 8 / BLAST_RADIUS;
+      const { vx, vy, vz } = thrownAt(8, kind);
+      expect(vx, `kind ${kind}`).toBeCloseTo(30 * near, 3);
+      expect(vy).toBe(0);
+      expect(vz).toBeCloseTo(16 * near + 2, 3);
+      expect(thrownAt(BLAST_RADIUS + 1, kind).thrown).toBe(0);
+    }
+    expect(thrownAt(BLAST_RADIUS + 1, BARREL_KIND).barrels.lit).toEqual([]);
+    expect(thrownAt(BLAST_RADIUS - 1, BARREL_KIND).barrels.lit).toHaveLength(1);
+  });
+
+  it('throws every way, as it does with no one to ask, when there is no way out', () => {
+    const near = 1 - 4 / BLAST_RADIUS;
+    const { vx, vy } = thrownAt(4, 0, () => null);
+    expect(vx).toBeCloseTo(30 * near, 3);
+    expect(vy).toBe(0);
+    expect(thrownAt(18, 0, () => null).thrown).toBe(0);
+  });
+
+  it('leaves what is carried where it is held', () => {
+    const w = world();
+    const i = w.spawn(0, -26, 10, 1);
+    w.carried[i] = 1;
+    expect(new Barrels(w).blast(-30, 10, 1, north)).toBe(0);
+    expect(w.vx[i]).toBe(0);
+    expect(w.vy[i]).toBe(0);
+  });
+
+  it('asks the way from where it stands as it goes off', () => {
+    const w = world();
+    const b = barrelAt(w, -30, 10);
+    const barrels = new Barrels(w);
+    barrels.light(b, 1);
+    w.x[b] = -12;
+    w.y[b] = -7;
+    const asked: number[][] = [];
+    barrels.update(
+      2,
+      (i) => w.remove(i),
+      (x, y) => (asked.push([x, y]), [0, 1]),
+    );
+    expect(asked).toHaveLength(1);
+    expect(asked[0][0]).toBeCloseTo(-12, 4);
+    expect(asked[0][1]).toBeCloseTo(-7, 4);
   });
 });

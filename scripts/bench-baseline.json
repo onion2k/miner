@@ -1,17 +1,17 @@
 {
   "cave at rest": {
-    "relative": 0.00009626257247289066,
-    "ms": 0.0015,
-    "ref": 15.6783
+    "relative": 0.00007226071948327515,
+    "ms": 0.0011,
+    "ref": 15.5542
   },
   "blades and belts through the heaps": {
-    "relative": 0.05350532356994815,
-    "ms": 0.8476,
-    "ref": 15.8415
+    "relative": 0.22011896573986892,
+    "ms": 3.4804,
+    "ref": 15.8116
   },
   "a heap falling all at once": {
-    "relative": 0.36021824778900996,
-    "ms": 5.7023,
-    "ref": 15.83
+    "relative": 0.30742813833873733,
+    "ms": 4.8437,
+    "ref": 15.7557
   }
 }

@@ -1,78 +1,78 @@
 {
   "caves": {
     "hollow": {
-      "vertices": 105336,
-      "terrain": 0.586506,
-      "build": 0.008791
+      "vertices": 103536,
+      "terrain": 0.528123,
+      "build": 0.009762
     },
     "south-gallery": {
-      "vertices": 246348,
-      "terrain": 1.652628,
-      "build": 0.029015
+      "vertices": 177228,
+      "terrain": 1.148988,
+      "build": 0.025337
     },
     "east-gallery": {
-      "vertices": 330732,
-      "terrain": 2.125132,
-      "build": 0.045953
+      "vertices": 210480,
+      "terrain": 1.438152,
+      "build": 0.03159
     },
     "north-vault": {
-      "vertices": 193002,
-      "terrain": 1.23465,
-      "build": 0.019488
+      "vertices": 181932,
+      "terrain": 1.109853,
+      "build": 0.020434
     },
     "warrens": {
-      "vertices": 359838,
-      "terrain": 2.417992,
-      "build": 0.070304
+      "vertices": 332298,
+      "terrain": 2.196202,
+      "build": 0.063012
     },
     "west-gallery": {
-      "vertices": 198216,
-      "terrain": 1.215868,
-      "build": 0.021354
+      "vertices": 180210,
+      "terrain": 1.010664,
+      "build": 0.020406
     },
     "deep": {
-      "vertices": 893214,
-      "terrain": 5.934817,
-      "build": 0.185103
+      "vertices": 659952,
+      "terrain": 4.223305,
+      "build": 0.105316
     }
   },
   "nav": {
     "cave": "deep",
-    "relative": 0.317263
+    "relative": 0.211764
   },
   "ms": {
-    "hollow terrain": 9.2,
-    "hollow build": 0.14,
-    "south-gallery terrain": 25.23,
-    "south-gallery build": 0.45,
-    "east-gallery terrain": 32.82,
-    "east-gallery build": 0.73,
-    "north-vault terrain": 18.96,
-    "north-vault build": 0.3,
-    "warrens terrain": 37.12,
-    "warrens build": 1.09,
-    "west-gallery terrain": 18.77,
-    "west-gallery build": 0.33,
-    "deep terrain": 91.99,
-    "deep build": 2.84,
-    "deep nav": 4.95
+    "hollow terrain": 8.53,
+    "hollow build": 0.16,
+    "south-gallery terrain": 19.91,
+    "south-gallery build": 0.42,
+    "east-gallery terrain": 23.59,
+    "east-gallery build": 0.51,
+    "north-vault terrain": 17.3,
+    "north-vault build": 0.35,
+    "warrens terrain": 34.74,
+    "warrens build": 0.98,
+    "west-gallery terrain": 17.3,
+    "west-gallery build": 0.34,
+    "deep terrain": 71.89,
+    "deep build": 1.77,
+    "deep nav": 3.38
   },
   "swap": {
-    "hollow": 21.284916,
-    "south-gallery": 27.150838,
-    "east-gallery": 20.837989,
-    "north-vault": 29.441341,
-    "warrens": 18.715084,
-    "west-gallery": 19.944134,
-    "deep": 29.385475
+    "hollow": 1.638418,
+    "south-gallery": 3.163842,
+    "east-gallery": 2.768362,
+    "north-vault": 2.485876,
+    "warrens": 3.559322,
+    "west-gallery": 2.090395,
+    "deep": 7.175141
   },
   "swapMs": {
-    "hollow": 381,
-    "south-gallery": 486,
-    "east-gallery": 373,
-    "north-vault": 527,
-    "warrens": 335,
-    "west-gallery": 357,
-    "deep": 526
+    "hollow": 29,
+    "south-gallery": 56,
+    "east-gallery": 49,
+    "north-vault": 44,
+    "warrens": 63,
+    "west-gallery": 37,
+    "deep": 127
   }
 }

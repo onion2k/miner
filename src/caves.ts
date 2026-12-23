@@ -1,17 +1,13 @@
 /**
- * The run the game is, as content: six caves one after another, each its own
+ * The run the game is, as content: seven caves one after another, each its own
  * grid, hole, heaps, vein, belt, hidden chamber, brick wall and side room, a
  * way in and (but for the last) a way out. Each is one `CaveSpec`, handed to
  * the game by whoever wires it up; nothing below the page imports this, so
  * another cave is another spec and the machinery in `cave.ts` does not change.
  *
- * The caves were the five rooms of one cave, and keep what was in them: the
- * heaps, gems, loot, wall grades, belt prices and barrels are as they were.
- * What is new is where they stand. Each is laid out afresh round its own hole
- * from the sketches the user agreed, with no heap further from the hole than
- * about one and a half times what it was (the haul limits in `scripts/hauls.ts`),
- * which is why the long galleries are no longer long, or have a belt from the
- * far end.
+ * Each is laid out round its piles: a big one stands clear of the rock, with a barrel behind it from the hole and
+ * room to drive round to it, and a conveyor runs through the middle of it. No pile is further from a hole than its
+ * cave's haul limit (`scripts/hauls.ts`), and floor where nothing happens is not carved.
  *
  * Each cave is laid out in tiles from its hole: `plan` turns those into tiles
  * from the grid's corner for the carving and the chambers, and into world
@@ -26,12 +22,14 @@ import {
   type CurrentSpec,
   type Cutting,
   type Flow,
+  type Heap,
   type HoleSpec,
   type Shape,
   type Stash,
   type Wall,
 } from './cave';
 import { DRAIN_GAP, HOLE_GAP } from './currents';
+import { pileReach } from './pile';
 
 /**
  * A cave's grid, with its hole at the tile `hx`, `hy` from the grid's corner, and the ways of saying
@@ -95,7 +93,7 @@ function plan(cols: number, rows: number, hx: number, hy: number) {
   };
 }
 
-/** How wide a current is, a little wider than the belt it is built on, and how deep and wide a drain is. */
+/** How wide a current is, but where a cave asks for another, and how deep and wide a drain is. */
 const CURRENT_WIDTH = 7;
 const DRAIN = { radius: 3.5, depth: 10 };
 /** How fast each flow runs: water and lava at about the pace of a belt, ice faster. */
@@ -106,7 +104,14 @@ const FLOW_SPEED: Record<Flow, number> = { water: 9, lava: 9, ice: 13 };
  * degrees round it (0 east, 90 north), and runs at the hole, ending a rim's gap short of it so that the floor's
  * slope into the pit takes what it carries, as a belt's end does.
  */
-function currentToHole(id: string, flow: Flow, hole: HoleSpec, deg: number, from: number): CurrentSpec {
+function currentToHole(
+  id: string,
+  flow: Flow,
+  hole: HoleSpec,
+  deg: number,
+  from: number,
+  width = CURRENT_WIDTH,
+): CurrentSpec {
   const a = (deg * Math.PI) / 180,
     ux = Math.cos(a),
     uy = Math.sin(a);
@@ -118,7 +123,7 @@ function currentToHole(id: string, flow: Flow, hole: HoleSpec, deg: number, from
     y0: hole.y + uy * from,
     x1: hole.x + ux * end,
     y1: hole.y + uy * end,
-    width: CURRENT_WIDTH,
+    width,
     speed: FLOW_SPEED[flow],
   };
 }
@@ -149,26 +154,73 @@ function currentToDrain(id: string, flow: Flow, x: number, y: number, deg: numbe
   };
 }
 
-/** A side room: a corridor out from a cave, a wall across it, and a room at the end. */
-function sideRoom(
-  name: string,
-  grade: 1 | 2 | 3,
-  corridor: [number, number, number, number],
-  wall: [number, number, number, number],
-  room: NonNullable<Stash['room']>,
-  loot: Stash['loot'],
-  treasure: Wall['treasure'] = [],
-): { wall: Wall; stash: Stash } {
+/** How wide a conveyor is: near enough half of a big pile, so that one run through the middle of it carries most of it off. */
+const BELT_WIDTH = 11;
+
+type Point = { x: number; y: number };
+
+/** The place `past` units beyond a pile's edge, on the far side of it from `to`. */
+function beyond(pile: Heap, to: Point, past: number): Point {
+  const len = Math.hypot(pile.x - to.x, pile.y - to.y),
+    out = (len + pileReach(pile.coins) + past) / len;
+  return { x: to.x + (pile.x - to.x) * out, y: to.y + (pile.y - to.y) * out };
+}
+
+/** Where a barrel stands to throw a pile at a hole: behind the pile from there, close up against it, with room to drive round to it. */
+const behind = (pile: Heap, to: Point): Point => beyond(pile, to, 2.5);
+
+/**
+ * A conveyor through the middle of a pile to a hole, from just short of the pile's far edge to a rim's gap from the
+ * hole. `to` is what it is aimed at, the hole's middle unless it has to miss something on the way.
+ */
+function beltThrough(pile: Heap, hole: HoleSpec, speed: number, to: Point = hole): BeltOffer['spec'] {
+  const from = beyond(pile, to, -2);
+  const len = Math.hypot(from.x - to.x, from.y - to.y),
+    end = (hole.radius + HOLE_GAP) / len;
   return {
-    wall: { grade, tiles: wall, treasure },
-    stash: { name, at: [room.cx, room.cy], loot, corridor, room },
+    x0: from.x,
+    y0: from.y,
+    x1: to.x + (from.x - to.x) * end,
+    y1: to.y + (from.y - to.y) * end,
+    width: BELT_WIDTH,
+    speed,
   };
 }
 
-// ---- 1. The Hollow: one oval, the hole in the middle, three heaps round it ----
+/**
+ * A side room that is a short cut: a passage from one part of a cave to another, bricked up at both ends, with coins
+ * packed between the walls. The machine can only push, so a room with one door could never be emptied; this one is
+ * pushed right through, toward a hole, and is the short way to it from then on.
+ */
+function shortCut(
+  name: string,
+  grade: 1 | 2 | 3,
+  corridor: [number, number, number, number],
+  walls: [[number, number, number, number], [number, number, number, number]],
+  loot: Stash['loot'],
+  treasure: Wall['treasure'],
+  room?: Stash['room'],
+): { walls: Wall[]; stash: Stash } {
+  const [a, b] = walls;
+  return {
+    // the treasure is all in the first
+    walls: [
+      { grade, tiles: a, treasure },
+      { grade, tiles: b, treasure: [] },
+    ],
+    stash: { name, at: [(a[0] + b[2]) / 2, (a[1] + b[3]) / 2], loot, corridor, ...(room ? { room } : {}) },
+  };
+}
+
+// ---- 1. The Hollow: the hole in the middle, and three bays round it, each a different push ----
 
 const hollow = (() => {
   const p = plan(60, 40, 30, 20);
+  // one with a clear run at the hole, one with a rock in its mouth to go round, and one at the head of the brook, which
+  // takes what is pushed into it
+  const west: Heap = { ...p.pt(-18, 13.5), coins: 1350, gems: [[1, 18]] },
+    north: Heap = { ...p.pt(18, 29), coins: 1300, gems: [[1, 16]] },
+    south: Heap = { ...p.pt(23, -27), coins: 1350, gems: [[1, 16]] };
   return {
     id: 'hollow',
     name: 'The Hollow',
@@ -176,47 +228,53 @@ const hollow = (() => {
     biome: null,
     cols: p.cols,
     rows: p.rows,
-    shapes: [p.ellipse(0, 0, 15, 10, 1.7)],
-    holes: [p.hole],
-    heaps: [
-      { ...p.pt(-30, 8), coins: 840, gems: [[1, 24]] },
-      { ...p.pt(26, -8), coins: 840, gems: [[1, 22]] },
-      { ...p.pt(6, 18), coins: 320, gems: [[1, 4]] },
+    shapes: [
+      p.ellipse(0, 0, 6.5, 5, 1.7),
+      p.ellipse(-6.5, 5, 5.2, 4.8, 0.6),
+      p.ellipse(5, 7.8, 5.2, 4.8, 2.8),
+      p.ellipse(6.3, -7.3, 5.2, 4.8, 4.4),
+      p.ellipse(-6, -5.5, 4, 3.2, 3.1),
+      p.ellipse(6, 1, 4, 3, 1.1),
+      p.rect(2, 4, 3, 4, true),
+      // the mouth of the way out, as wide as the way itself
+      p.rect(7, -2, 10, 1),
     ],
-    vein: { ...p.pt(-36, -6), every: 1.2, coins: 1, gems: [[1, 0.04]] },
-    cracks: [p.spot(-10, -14), p.spot(18, 12), p.spot(-28, -12), p.spot(34, 4)],
+    holes: [p.hole],
+    heaps: [west, north, south],
+    vein: { ...p.pt(-26, -20), every: 1.2, coins: 1, gems: [[1, 0.04]] },
+    cracks: [p.spot(-22, -14), p.spot(20, 10), p.spot(-28, -4), p.spot(34, 4)],
     belts: [],
-    // a brook from the south, which the first push to go astray is glad of: it runs into the hole
-    currents: [currentToHole('hollow-brook', 'water', p.hole, 300, 30)],
-    entry: p.cutting(-28, -2, -12, 1, [-1, 0]),
-    exit: p.cutting(12, -2, 27, 1, [1, 0]),
+    // a brook from the mouth of the south bay into the hole, as wide as the belts: there are none to buy here, and what the
+    // barrels scatter is slow to gather with the first blade
+    currents: [currentToHole('hollow-brook', 'water', p.hole, 311, 18.5, BELT_WIDTH)],
+    entry: p.cutting(-28, -2, -6, 1, [-1, 0]),
+    exit: p.cutting(11, -2, 27, 1, [1, 0]),
     secrets: [],
     walls: [],
     stashes: [],
-    barrels: 3,
+    barrels: [behind(west, p.hole), behind(north, p.hole), behind(south, p.hole)],
     geodes: {
       count: 1,
       holds: [
-        [1, 3],
-        [2, 2],
-        [3, 1],
+        [1, 6],
+        [2, 4],
+        [3, 2],
       ],
     },
   } satisfies CaveSpec;
 })();
 
-// ---- 2. The South Gallery: two lobes, the hole at the waist between them ----
+// ---- 2. The South Gallery: a spur of rock between the west pile and the hole, a way round it, and the cellar through it ----
 
 const southGallery = (() => {
   const p = plan(94, 54, 50, 26);
-  const cellar = sideRoom(
+  const cellar = shortCut(
     'South Cellar',
     1,
-    p.tiles(10, -16, 13, -4),
-    p.tiles(10, -9, 13, -9),
-    { cx: p.mid(11.5, -18)[0], cy: p.mid(11.5, -18)[1], rx: 8, ry: 3, seed: 1.9 },
+    p.tiles(-14, -2, -4, 1),
+    [p.tiles(-11, -2, -11, 1), p.tiles(-6, -2, -6, 1)],
     {
-      coins: 400,
+      coins: 800,
       gems: [
         [1, 20],
         [2, 12],
@@ -225,11 +283,22 @@ const southGallery = (() => {
     },
     [[2, 3]],
   );
-  const belt: BeltOffer = {
-    id: 'south-belt',
-    spec: { x0: p.pt(64, 6).x, y0: p.pt(64, 6).y, x1: p.pt(9, 1).x, y1: p.pt(9, 1).y, width: 7, speed: 9 },
-    cost: 250,
-  };
+  const west: Heap = {
+      ...p.pt(-66, 0),
+      coins: 1920,
+      gems: [
+        [1, 22],
+        [2, 12],
+      ],
+    },
+    east: Heap = {
+      ...p.pt(68, 7),
+      coins: 1920,
+      gems: [
+        [1, 18],
+        [2, 16],
+      ],
+    };
   return {
     id: 'south-gallery',
     name: 'South Gallery',
@@ -238,32 +307,36 @@ const southGallery = (() => {
     cols: p.cols,
     rows: p.rows,
     shapes: [
-      p.ellipse(-16, 1, 13, 11, 0.4),
-      p.ellipse(0, 0, 9, 7, 3.3),
-      p.rect(6, -3, 14, 4),
-      p.ellipse(24, 3, 13, 12, 5.2),
+      p.ellipse(-17.5, 0, 8, 8.5, 0.4),
+      p.ellipse(0, 0, 7, 6.3, 3.3),
+      // the way round, over the top of the spur
+      p.tunnel(
+        [
+          [-15, 5],
+          [-9, 9],
+          [-3, 6],
+          [0, 2],
+        ],
+        4.6,
+        1.2,
+      ),
+      // the spur itself, which the cellar is cut through
+      p.rect(-11, 2, -6, 4, true),
+      p.rect(-11, -5, -6, -3, true),
+      p.rect(5, -3, 12, 4),
+      p.ellipse(18.5, 2, 10, 9.5, 5.2),
+      // a stand of pillars about the east pile
+      p.rect(13, 6, 14, 7, true),
+      p.rect(21, 6, 22, 7, true),
+      p.rect(14, -5, 15, -4, true),
+      p.rect(22, -4, 23, -3, true),
+      // the mouth of the way out, as wide as the way itself
+      p.rect(17, 8, 22, 11),
     ],
     holes: [p.hole],
-    heaps: [
-      {
-        ...p.pt(-56, 6),
-        coins: 960,
-        gems: [
-          [1, 22],
-          [2, 12],
-        ],
-      },
-      {
-        ...p.pt(72, 8),
-        coins: 960,
-        gems: [
-          [1, 18],
-          [2, 16],
-        ],
-      },
-    ],
+    heaps: [west, east],
     vein: {
-      ...p.pt(112, -14),
+      ...p.pt(80, -22),
       every: 0.9,
       coins: 1,
       gems: [
@@ -271,18 +344,18 @@ const southGallery = (() => {
         [2, 0.03],
       ],
     },
-    cracks: [p.spot(-60, -24), p.spot(100, -6), p.spot(120, 30)],
-    belts: [belt],
-    // a runnel along the foot of the west lobe, under the west heap: what slips off it is gone
-    currents: [currentToDrain('south-runnel', 'water', -66, -12, 345, 16)],
-    entry: p.cutting(-48, -6, -24, -3, [-1, 0]),
-    exit: p.cutting(24, 10, 27, 25, [0, 1]),
+    cracks: [p.spot(-84, 10), p.spot(76, -18), p.spot(98, 10)],
+    belts: [{ id: 'south-belt', spec: beltThrough(east, p.hole, 9), cost: 500 }],
+    // a runnel along the foot of the west lobe, under the pile: what slips off it is gone
+    currents: [currentToDrain('south-runnel', 'water', p.pt(-83, 0).x, p.pt(0, -21).y, 0, 14)],
+    entry: p.cutting(-48, -2, -24, 1, [-1, 0]),
+    exit: p.cutting(18, 12, 21, 25, [0, 1]),
     secrets: [
       {
-        wall: p.tiles(-24, 12, -21, 13),
-        chamber: { cx: p.mid(-22.5, 16.5)[0], cy: p.mid(-22.5, 16.5)[1], rx: 4.5, ry: 3, seed: 1.1 },
+        wall: p.tiles(16, -10, 19, -8),
+        chamber: { cx: p.mid(17.5, -13)[0], cy: p.mid(17.5, -13)[1], rx: 3.8, ry: 3, seed: 1.1 },
         loot: {
-          coins: 60,
+          coins: 300,
           gems: [
             [2, 6],
             [5, 3],
@@ -290,32 +363,31 @@ const southGallery = (() => {
         },
       },
     ],
-    walls: [cellar.wall],
+    walls: cellar.walls,
     stashes: [cellar.stash],
-    barrels: 5,
+    barrels: [behind(west, p.hole), behind(east, p.hole), p.pt(-36, 36), p.pt(40, -8), p.pt(66, 34)],
     geodes: {
       count: 2,
       holds: [
-        [1, 2],
-        [2, 2],
-        [3, 2],
+        [1, 4],
+        [2, 4],
+        [3, 4],
       ],
     },
   } satisfies CaveSpec;
 })();
 
-// ---- 3. The East Gallery: a ring round an island of rock, the hole on the west of it ----
+// ---- 3. The East Gallery: a ring round an island of rock, the hole on the west of it, and the annex through the island ----
 
 const eastGallery = (() => {
-  const p = plan(112, 60, 27, 32);
-  const annex = sideRoom(
+  const p = plan(76, 58, 27, 30);
+  const annex = shortCut(
     'East Annex',
     2,
-    p.tiles(55, -3, 68, -1),
-    p.tiles(64, -3, 64, -1),
-    { cx: p.mid(72, -2)[0], cy: p.mid(72, -2)[1], rx: 5, ry: 6, seed: 0.8 },
+    p.tiles(7, -2, 32, 1),
+    [p.tiles(15, -2, 15, 1), p.tiles(24, -2, 24, 1)],
     {
-      coins: 450,
+      coins: 900,
       gems: [
         [1, 16],
         [3, 18],
@@ -327,22 +399,32 @@ const eastGallery = (() => {
       [5, 1],
     ],
   );
-  const belt: BeltOffer = {
-    id: 'east-belt',
-    label: 'Conveyor, top of the ring',
-    spec: { x0: p.pt(130, 34).x, y0: p.pt(130, 34).y, x1: p.pt(9, 3).x, y1: p.pt(9, 3).y, width: 7, speed: 10 },
-    cost: 400,
-  };
-  // along the bottom of the ring, under the island's west tip, from the bottom heap, aimed at the hole so that what
-  // it carries is over the rim when it leaves the belt: the belt ends near enough for that, as the top one does
-  const from = p.pt(114, -70),
-    to = p.pt(5.5, -3.4);
-  const bottomBelt: BeltOffer = {
-    id: 'east-belt-bottom',
-    label: 'Conveyor, bottom of the ring',
-    spec: { x0: from.x, y0: from.y, x1: to.x, y1: to.y, width: 7, speed: 10 },
-    cost: 450,
-  };
+  // one along the top of the ring and one along the bottom, each with its belt past the end of the island, and one at
+  // the far side of it, which has a long way round or a short way through
+  const top: Heap = {
+      ...p.pt(86, 46),
+      coins: 950,
+      gems: [
+        [1, 14],
+        [3, 17],
+      ],
+    },
+    bottom: Heap = {
+      ...p.pt(82, -51),
+      coins: 950,
+      gems: [
+        [1, 13],
+        [3, 17],
+      ],
+    },
+    far: Heap = {
+      ...p.pt(142, -16),
+      coins: 900,
+      gems: [
+        [1, 13],
+        [3, 16],
+      ],
+    };
   return {
     id: 'east-gallery',
     name: 'East Gallery',
@@ -350,28 +432,11 @@ const eastGallery = (() => {
     biome: 'lava',
     cols: p.cols,
     rows: p.rows,
-    shapes: [p.ellipse(28, -1, 34, 19, 5.2), p.ellipse(31.5, -2.6, 20, 5.5, 2.4, true)],
+    shapes: [p.ellipse(17.5, -1, 24.5, 16.5, 5.2), p.ellipse(21.5, -0.6, 11, 4.9, 2.4, true)],
     holes: [p.hole],
-    heaps: [
-      {
-        ...p.pt(136, 36),
-        coins: 700,
-        gems: [
-          [1, 22],
-          [3, 24],
-        ],
-      },
-      {
-        ...p.pt(115, -62),
-        coins: 700,
-        gems: [
-          [1, 18],
-          [3, 26],
-        ],
-      },
-    ],
+    heaps: [top, bottom, far],
     vein: {
-      ...p.pt(210, -8),
+      ...p.pt(146, 6),
       every: 0.85,
       coins: 1,
       gems: [
@@ -379,18 +444,26 @@ const eastGallery = (() => {
         [3, 0.03],
       ],
     },
-    cracks: [p.spot(60, 56), p.spot(212, -12), p.spot(100, -66)],
-    belts: [belt, bottomBelt],
-    // a flow of lava past the top heap's east side, which pours away into a drain
-    currents: [currentToDrain('east-lava', 'lava', 46, 32, 90, 16)],
+    cracks: [p.spot(30, 44), p.spot(130, -34), p.spot(40, -52)],
+    belts: [
+      { id: 'east-belt', label: 'Conveyor, top of the ring', spec: beltThrough(top, p.hole, 10), cost: 800 },
+      {
+        id: 'east-belt-bottom',
+        label: 'Conveyor, bottom of the ring',
+        spec: beltThrough(bottom, p.hole, 10),
+        cost: 900,
+      },
+    ],
+    // a flow of lava across the top way round from the far pile, which pours away into a drain: the bottom way is clear of it
+    currents: [currentToDrain('east-lava', 'lava', p.pt(127, 0).x, p.pt(0, 16).y, 90, 14)],
     entry: p.cutting(-25, -2, -6, 1, [-1, 0]),
-    exit: p.cutting(20, 14, 23, 25, [0, 1]),
+    exit: p.cutting(11, 14, 14, 25, [0, 1]),
     secrets: [
       {
-        wall: p.tiles(50, -18, 53, -16),
-        chamber: { cx: p.mid(51.5, -22.5)[0], cy: p.mid(51.5, -22.5)[1], rx: 4.5, ry: 2.6, seed: 0.6 },
+        wall: p.tiles(30, -18, 33, -14),
+        chamber: { cx: p.mid(31.5, -21.5)[0], cy: p.mid(31.5, -21.5)[1], rx: 3.8, ry: 2.6, seed: 0.6 },
         loot: {
-          coins: 80,
+          coins: 300,
           gems: [
             [3, 6],
             [5, 4],
@@ -398,32 +471,31 @@ const eastGallery = (() => {
         },
       },
     ],
-    walls: [annex.wall],
+    walls: annex.walls,
     stashes: [annex.stash],
-    barrels: 5,
+    barrels: [behind(top, p.hole), behind(bottom, p.hole), behind(far, p.hole), p.pt(24, -30), p.pt(24, 32)],
     geodes: {
       count: 2,
       holds: [
-        [1, 2],
-        [2, 2],
-        [3, 3],
+        [1, 4],
+        [2, 4],
+        [3, 4],
       ],
     },
   } satisfies CaveSpec;
 })();
 
-// ---- 4. The North Vault: two caverns joined by a narrow neck ----
+// ---- 4. The North Vault: two vaults, a neck below between them and the loft above, and columns about the second hole ----
 
 const northVault = (() => {
   const p = plan(86, 50, 29, 19);
-  const loft = sideRoom(
+  const loft = shortCut(
     'North Loft',
     2,
-    p.tiles(32, 8, 35, 19),
-    p.tiles(32, 13, 35, 13),
-    { cx: p.mid(33.5, 21)[0], cy: p.mid(33.5, 21)[1], rx: 9, ry: 3, seed: 4.4 },
+    p.tiles(2, 6, 19, 9),
+    [p.tiles(8, 6, 8, 9), p.tiles(15, 6, 15, 9)],
     {
-      coins: 500,
+      coins: 1000,
       gems: [
         [2, 16],
         [3, 12],
@@ -436,11 +508,37 @@ const northVault = (() => {
       [5, 1],
     ],
   );
-  const belt: BeltOffer = {
-    id: 'north-belt',
-    spec: { x0: p.pt(64, 1).x, y0: p.pt(64, 1).y, x1: p.pt(9, 1).x, y1: p.pt(9, 1).y, width: 7, speed: 9 },
-    cost: 500,
-  };
+  // far enough past the neck that the belt is the nearer way out for the pile it runs through
+  const far = p.holeAt(28, 0);
+  // one in the first cavern, and two in the second, either side of the neck: the belt is through the near one of those,
+  // and down the neck to the first hole
+  const near: Heap = {
+      ...p.pt(-7, 25),
+      coins: 1200,
+      gems: [
+        [2, 12],
+        [3, 9],
+        [4, 1],
+      ],
+    },
+    south: Heap = {
+      ...p.pt(80, -20),
+      coins: 1400,
+      gems: [
+        [2, 14],
+        [3, 11],
+        [4, 2],
+      ],
+    },
+    north: Heap = {
+      ...p.pt(88, 25),
+      coins: 1400,
+      gems: [
+        [2, 14],
+        [3, 10],
+        [4, 1],
+      ],
+    };
   return {
     id: 'north-vault',
     name: 'North Vault',
@@ -448,28 +546,18 @@ const northVault = (() => {
     biome: 'ice',
     cols: p.cols,
     rows: p.rows,
-    shapes: [p.ellipse(0, 0, 10, 9, 2.2), p.rect(8, -2, 15, 1), p.ellipse(25, 0, 13, 12, 4.1)],
-    holes: [p.hole, p.holeAt(25, 0)],
-    heaps: [
-      {
-        ...p.pt(64, -12),
-        coins: 1000,
-        gems: [
-          [2, 22],
-          [3, 14],
-          [4, 2],
-        ],
-      },
-      {
-        ...p.pt(64, 14),
-        coins: 1000,
-        gems: [
-          [2, 18],
-          [3, 16],
-          [4, 2],
-        ],
-      },
+    shapes: [
+      p.ellipse(0, 0, 9.5, 8.5, 2.2),
+      p.ellipse(-2, 7, 7.5, 5.5, 1.2),
+      p.rect(7, -5, 16, -1),
+      p.ellipse(27, 0, 13.5, 12.5, 4.1),
+      p.rect(32, 5, 33, 6, true),
+      p.rect(33, -7, 34, -6, true),
+      p.rect(26, -9, 27, -8, true),
+      p.rect(23, 0, 24, 1, true),
     ],
+    holes: [p.hole, far],
+    heaps: [near, south, north],
     vein: {
       ...p.pt(100, 10),
       every: 0.7,
@@ -481,17 +569,17 @@ const northVault = (() => {
       ],
     },
     cracks: [p.spot(-20, 10), p.spot(90, -14), p.spot(100, 20)],
-    belts: [belt],
+    belts: [{ id: 'north-belt', spec: beltThrough(south, p.hole, 9), cost: 1000 }],
     // a fast stream of ice down into the second hole, from the north of its cavern
-    currents: [currentToHole('north-ice', 'ice', p.holeAt(25, 0), 85, 34)],
+    currents: [currentToHole('north-ice', 'ice', far, 80, 34)],
     entry: p.cutting(-27, -2, -6, 1, [-1, 0]),
-    exit: p.cutting(32, -2, 52, 1, [1, 0]),
+    exit: p.cutting(37, -2, 52, 1, [1, 0]),
     secrets: [
       {
         wall: p.tiles(-9, -10, -6, -8),
-        chamber: { cx: p.mid(-7.5, -13.5)[0], cy: p.mid(-7.5, -13.5)[1], rx: 4.5, ry: 3, seed: 2.7 },
+        chamber: { cx: p.mid(-7.5, -13.5)[0], cy: p.mid(-7.5, -13.5)[1], rx: 3.8, ry: 3, seed: 2.7 },
         loot: {
-          coins: 80,
+          coins: 300,
           gems: [
             [4, 3],
             [5, 5],
@@ -499,35 +587,34 @@ const northVault = (() => {
         },
       },
     ],
-    walls: [loft.wall],
+    walls: loft.walls,
     stashes: [loft.stash],
-    barrels: 5,
+    barrels: [behind(near, p.hole), behind(south, far), behind(north, far), p.pt(-14, -28), p.pt(140, 22)],
     geodes: {
       count: 3,
       holds: [
-        [1, 2],
-        [2, 2],
-        [3, 1],
-        [4, 1],
+        [1, 4],
+        [2, 4],
+        [3, 2],
+        [4, 2],
       ],
     },
   } satisfies CaveSpec;
 })();
 
-// ---- 5. The Warrens: five caverns in a chain, joined by winding tunnels, a hole in the second and the fourth ----
+// ---- 5. The Warrens: five caverns in a chain, joined by winding tunnels: a pile, a hole, a pile, a hole and a pile ----
 
 const warrens = (() => {
   // everything below is counted in tiles from the second cavern's middle, and its hole stands a little west of that, clear of the
   // cavern's eastern rim where the drones wait
   const p = plan(120, 60, 38, 42);
-  const room = sideRoom(
+  const store = shortCut(
     'Warren Store',
     2,
-    p.tiles(-2, -26, 1, -8),
-    p.tiles(-2, -20, 1, -20),
-    { cx: p.mid(0, -30)[0], cy: p.mid(0, -30)[1], rx: 8, ry: 5, seed: 2.6 },
+    p.tiles(22, -14, 44, -11),
+    [p.tiles(31, -14, 31, -11), p.tiles(38, -14, 38, -11)],
     {
-      coins: 450,
+      coins: 900,
       gems: [
         [2, 16],
         [3, 14],
@@ -536,6 +623,16 @@ const warrens = (() => {
     },
     [[3, 3]],
   );
+  const hole = p.holeAt(-2, 0),
+    farHole = p.holeAt(44, -2);
+  const gems: Heap['gems'] = [
+    [2, 22],
+    [3, 14],
+  ];
+  // the first stands at the mouth of the shaft the belt runs down, which is the straight way out of the first cavern
+  const west: Heap = { ...p.pt(-84, -4), coins: 880, gems },
+    middle: Heap = { ...p.pt(78, -64), coins: 880, gems },
+    east: Heap = { ...p.pt(256, -58), coins: 880, gems };
   return {
     id: 'warrens',
     name: 'The Warrens',
@@ -544,11 +641,12 @@ const warrens = (() => {
     cols: p.cols,
     rows: p.rows,
     shapes: [
-      p.cavern(-29, -26, -15, -2, 1.3, 0.62),
+      p.cavern(-30, -20, -16, 5, 1.3, 0.62),
+      p.rect(-24, -3, -5, 1),
       p.cavern(-7, -12, 7, 12, 2.4, 0.62),
-      p.cavern(15, -34, 29, -10, 3.5, 0.62),
+      p.cavern(13, -27, 27, -8, 3.5, 0.66),
       p.cavern(37, -14, 51, 10, 4.6, 0.62),
-      p.cavern(59, -30, 73, -6, 5.7, 0.62),
+      p.cavern(60, -28, 72, -10, 5.7, 0.62),
       p.tunnel(
         [
           [-22, -14],
@@ -563,19 +661,19 @@ const warrens = (() => {
         [
           [0, 0],
           [8, 0],
-          [12, -12],
-          [19, -16],
-          [22, -22],
+          [12, -9],
+          [18, -14],
         ],
         4,
         2.2,
       ),
       p.tunnel(
         [
-          [22, -22],
-          [30, -24],
-          [34, -12],
-          [41, -6],
+          [20, -20],
+          [30, -26],
+          [42, -26],
+          [50, -20],
+          [48, -9],
           [44, -2],
         ],
         4,
@@ -593,33 +691,8 @@ const warrens = (() => {
         4.4,
       ),
     ],
-    holes: [p.holeAt(-2, 0), p.holeAt(44, -2)],
-    heaps: [
-      {
-        ...p.pt(-72, -48),
-        coins: 440,
-        gems: [
-          [2, 22],
-          [3, 14],
-        ],
-      },
-      {
-        ...p.pt(20, -8),
-        coins: 440,
-        gems: [
-          [2, 22],
-          [3, 14],
-        ],
-      },
-      {
-        ...p.pt(196, -8),
-        coins: 440,
-        gems: [
-          [2, 22],
-          [3, 14],
-        ],
-      },
-    ],
+    holes: [hole, farHole],
+    heaps: [west, middle, east],
     vein: {
       ...p.pt(272, -64),
       every: 0.75,
@@ -629,13 +702,13 @@ const warrens = (() => {
         [3, 0.05],
       ],
     },
-    cracks: [p.spot(-88, -56), p.spot(88, -88), p.spot(196, 8)],
-    belts: [],
+    cracks: [p.spot(-88, -56), p.spot(180, -90), p.spot(196, 8)],
+    belts: [{ id: 'warrens-belt', spec: beltThrough(west, hole, 9), cost: 1100 }],
     // one into the fourth cavern's hole, down from the north-east above its heap, and one into a drain beside the
     // first cavern's heap, on the side away from the tunnel
     currents: [
-      currentToHole('warrens-spring', 'water', p.holeAt(44, -2), 45, 26),
-      currentToDrain('warrens-sump', 'water', -182, -26, 90, 22),
+      currentToHole('warrens-spring', 'water', farHole, 60, 28),
+      currentToDrain('warrens-sump', 'water', p.pt(-100, 0).x, p.pt(0, -16).y, 270, 15),
     ],
     lampSpacing: 18,
     // its glowing caps want the dark between them
@@ -645,10 +718,10 @@ const warrens = (() => {
     exit: p.cutting(64, -24, 78, -21, [1, 0]),
     secrets: [
       {
-        wall: p.tiles(-10, 5, -8, 6),
-        chamber: { cx: p.mid(-13.5, 5.5)[0], cy: p.mid(-13.5, 5.5)[1], rx: 3.8, ry: 3, seed: 5.1 },
+        wall: p.tiles(-10, 6, -8, 8),
+        chamber: { cx: p.mid(-13.5, 7.5)[0], cy: p.mid(-13.5, 7.5)[1], rx: 3.8, ry: 3, seed: 5.1 },
         loot: {
-          coins: 80,
+          coins: 300,
           gems: [
             [3, 5],
             [5, 5],
@@ -656,33 +729,39 @@ const warrens = (() => {
         },
       },
     ],
-    walls: [room.wall],
-    stashes: [room.stash],
-    barrels: 5,
+    walls: store.walls,
+    stashes: [store.stash],
+    barrels: [
+      behind(west, hole),
+      behind(middle, p.pt(48, -36)),
+      behind(east, p.pt(236, -50)),
+      p.pt(4, 30),
+      p.pt(160, 4),
+    ],
     geodes: {
       count: 2,
       holds: [
-        [1, 3],
-        [2, 2],
-        [3, 1],
+        [1, 6],
+        [2, 4],
+        [3, 2],
         [4, 1],
       ],
     },
   } satisfies CaveSpec;
 })();
 
-// ---- 6. The West Gallery: a long hall with two rows of pillars, the hole at its near end, and a way out to the Deep ----
+// ---- 6. The West Gallery: a nave with an aisle either side, the south one bricked up, and a way out to the Deep ----
 
 const westGallery = (() => {
-  const p = plan(54, 56, 11, 27);
-  const annex = sideRoom(
+  const p = plan(58, 56, 11, 27);
+  // the near half of the south aisle, bricked at both ends: the straight way to the hole for the pile stuck in the far half
+  const annex = shortCut(
     'West Annex',
     3,
-    p.tiles(32, 11, 35, 18),
-    p.tiles(32, 15, 35, 15),
-    { cx: p.mid(33.5, 21)[0], cy: p.mid(33.5, 21)[1], rx: 7, ry: 2.6, seed: 3.1 },
+    p.tiles(4, -9, 33, -6),
+    [p.tiles(11, -9, 11, -6), p.tiles(21, -9, 21, -6)],
     {
-      coins: 500,
+      coins: 1000,
       gems: [
         [3, 16],
         [4, 8],
@@ -694,17 +773,31 @@ const westGallery = (() => {
       [5, 2],
     ],
   );
-  const belt: BeltOffer = {
-    id: 'west-belt',
-    spec: { x0: p.pt(146, -14).x, y0: p.pt(146, -14).y, x1: p.pt(8, -1).x, y1: p.pt(8, -1).y, width: 7, speed: 10 },
-    cost: 600,
-  };
-  // two rows of pillars down the hall, north of the lane the belt runs along
-  const pillars: Shape[] = [];
-  for (let a = 10; a <= 28; a += 9) {
-    pillars.push(p.rect(a, 3, a + 1, 4, true));
-    pillars.push(p.rect(a + 6, 8, a + 7, 9, true));
-  }
+  // one at the far end of the nave, with the belt, one in the north aisle, and one that fills the south aisle side to side
+  const nave: Heap = {
+      ...p.pt(120, 0),
+      coins: 950,
+      gems: [
+        [3, 17],
+        [4, 7],
+      ],
+    },
+    north: Heap = {
+      ...p.pt(126, 33),
+      coins: 950,
+      gems: [
+        [3, 17],
+        [4, 7],
+      ],
+    },
+    south: Heap = {
+      ...p.pt(114, -28),
+      coins: 900,
+      gems: [
+        [3, 16],
+        [4, 7],
+      ],
+    };
   return {
     id: 'west-gallery',
     name: 'West Gallery',
@@ -712,28 +805,17 @@ const westGallery = (() => {
     biome: 'future',
     cols: p.cols,
     rows: p.rows,
-    shapes: [p.rect(-8, -10, 40, 12), ...pillars],
-    holes: [p.hole],
-    heaps: [
-      {
-        ...p.pt(140, -24),
-        coins: 700,
-        gems: [
-          [3, 26],
-          [4, 10],
-        ],
-      },
-      {
-        ...p.pt(140, -4),
-        coins: 700,
-        gems: [
-          [3, 24],
-          [4, 11],
-        ],
-      },
+    shapes: [
+      p.rect(-8, -9, 41, 11),
+      // what stands between the nave and the aisles: gaps in the north wall, and none in the south
+      p.rect(5, 4, 13, 5, true),
+      p.rect(18, 4, 26, 5, true),
+      p.rect(4, -5, 33, -4, true),
     ],
+    holes: [p.hole],
+    heaps: [nave, north, south],
     vein: {
-      ...p.pt(152, -10),
+      ...p.pt(154, 8),
       every: 0.65,
       coins: 1,
       gems: [
@@ -741,20 +823,19 @@ const westGallery = (() => {
         [4, 0.025],
       ],
     },
-    cracks: [p.spot(60, -20), p.spot(100, 10), p.spot(150, 24)],
-    belts: [belt],
-    // a drain off the lane the belt runs along, and well north of the two heaps at the far end: nearer, it took
-    // what rolled off the top one as it settled, with nobody touching anything
-    currents: [currentToDrain('west-seep', 'water', 48, 22, 340, 16)],
-    entry: p.cutting(-4, -25, -1, -10, [0, -1]),
-    // up out of the hall's north wall, in the middle of it, clear of the annex's room to the east and the pillars to the south
-    exit: p.cutting(18, 10, 21, 26, [0, 1]),
+    cracks: [p.spot(60, 8), p.spot(90, 26), p.spot(154, 16)],
+    belts: [{ id: 'west-belt', spec: beltThrough(nave, p.hole, 10), cost: 1200 }],
+    // a drain along the north aisle, on the far side from the nave: there is room to push past it, or out by the gaps before it
+    currents: [currentToDrain('west-seep', 'water', p.pt(60, 0).x, p.pt(0, 38).y, 180, 16)],
+    entry: p.cutting(-4, -25, -1, -9, [0, -1]),
+    // up out of the north aisle
+    exit: p.cutting(18, 12, 21, 26, [0, 1]),
     secrets: [
       {
-        wall: p.tiles(22, -12, 25, -11),
-        chamber: { cx: p.mid(23.5, -15.5)[0], cy: p.mid(23.5, -15.5)[1], rx: 4.5, ry: 3, seed: 3.9 },
+        wall: p.tiles(34, 12, 37, 13),
+        chamber: { cx: p.mid(35.5, 16)[0], cy: p.mid(35.5, 16)[1], rx: 3.8, ry: 3, seed: 3.9 },
         loot: {
-          coins: 100,
+          coins: 300,
           gems: [
             [4, 5],
             [5, 6],
@@ -762,35 +843,40 @@ const westGallery = (() => {
         },
       },
     ],
-    walls: [annex.wall],
+    walls: annex.walls,
     stashes: [annex.stash],
-    barrels: 5,
+    barrels: [
+      behind(nave, p.hole),
+      behind(north, p.pt(60, 32)),
+      behind(south, p.pt(60, -28)),
+      p.pt(-20, 34),
+      p.pt(36, -30),
+    ],
     geodes: {
       count: 3,
       holds: [
-        [1, 3],
-        [2, 3],
-        [3, 2],
+        [1, 6],
+        [2, 4],
+        [3, 4],
         [4, 1],
       ],
     },
   } satisfies CaveSpec;
 })();
 
-// ---- 7. The Deep: a great hall with pillars and islands, winding side passages, three holes, the last cave ----
+// ---- 7. The Deep: a hall round one great column, with the vault through the heart of it; three holes, two piles to each; the last cave ----
 
 const deep = (() => {
-  // the hole by the way in is the plan's; every other place is counted in tiles from it: the hall is 124 wide, so the grid is
-  // 160 by 84, twice the East Gallery's area
-  const p = plan(160, 84, 30, 42);
-  const vault = sideRoom(
+  // the hole by the way in is the plan's; every other place is counted in tiles from it: the hall is 120 wide, so the grid is
+  // 156 by 78, twice the East Gallery's area
+  const p = plan(156, 78, 30, 40);
+  const vault = shortCut(
     'Deep Vault',
     3,
-    p.tiles(84, 18, 87, 33),
-    p.tiles(84, 26, 87, 26),
-    { cx: p.mid(85.5, 35)[0], cy: p.mid(85.5, 35)[1], rx: 8, ry: 3.4, seed: 6.1 },
+    p.tiles(57, -9, 60, 11),
+    [p.tiles(57, 6, 60, 6), p.tiles(57, -4, 60, -4)],
     {
-      coins: 600,
+      coins: 1200,
       gems: [
         [4, 14],
         [5, 6],
@@ -800,31 +886,28 @@ const deep = (() => {
       [4, 4],
       [5, 2],
     ],
+    { cx: p.mid(58.5, 1)[0], cy: p.mid(58.5, 1)[1], rx: 5, ry: 3.4, seed: 6.1 },
   );
-  // a heap's gems: the richest in the game, sapphires and diamonds
-  const richHeap = (a: number, b: number, coins: number, sapphires: number, diamonds: number) => ({
+  // a pile of the richest there are, sapphires and diamonds
+  const rich = (a: number, b: number): Heap => ({
     ...p.pt(a * 4, b * 4),
-    coins,
+    coins: 1200,
     gems: [
-      [3, sapphires],
-      [4, diamonds],
-    ] as [3 | 4, number][],
+      [3, 16],
+      [4, 8],
+    ],
   });
   const h1 = p.hole,
-    h2 = p.holeAt(58, -10),
+    h2 = p.holeAt(58, -14),
     h3 = p.holeAt(108, 4);
-  /** A belt from a heap to a hole, ending a little past the rim on the heap's side so what it carries goes over. */
-  const beltTo = (id: string, label: string, from: [number, number], hole: { x: number; y: number }, cost: number) => {
-    const start = p.pt(from[0] * 4, from[1] * 4);
-    const len = Math.hypot(start.x - hole.x, start.y - hole.y);
-    const end = { x: hole.x + ((start.x - hole.x) / len) * 7.5, y: hole.y + ((start.y - hole.y) / len) * 7.5 };
-    return {
-      id,
-      label,
-      spec: { x0: start.x, y0: start.y, x1: end.x, y1: end.y, width: 7, speed: 10 },
-      cost,
-    } satisfies BeltOffer;
-  };
+  // two to each hole: the first has one by its belt and one in a cavern, the second one by its belt and one across the
+  // column from it, and the last one in the hall and one in a cavern
+  const hall1 = rich(28, 12),
+    cavern1 = rich(12, 30),
+    hall2 = rich(81, -13),
+    across = rich(58.5, 14),
+    hall3 = rich(92, 11),
+    cavern3 = rich(110, 30.5);
   return {
     id: 'deep',
     name: 'The Deep',
@@ -834,7 +917,9 @@ const deep = (() => {
     rows: p.rows,
     shapes: [
       p.rect(-14, -8, 14, 8),
-      p.ellipse(56, 0, 62, 24, 1.3),
+      p.ellipse(56, 0, 60, 20, 1.3),
+      // the last hole's end of it, wider
+      p.ellipse(105, 2, 13, 13, 0.9),
       // the side passages, each a winding way out of the hall into a cavern of its own
       p.tunnel(
         [
@@ -846,60 +931,30 @@ const deep = (() => {
         4,
         2.1,
       ),
-      p.cavern(-2, 26, 28, 38, 3.2, 0.62),
-      p.tunnel(
-        [
-          [58, -14],
-          [54, -22],
-          [60, -28],
-        ],
-        4,
-        4.3,
-      ),
-      p.cavern(44, -38, 76, -27, 5.4, 0.62),
+      p.cavern(0, 24, 24, 35, 3.2, 0.66),
       p.tunnel(
         [
           [108, 12],
           [112, 20],
           [106, 28],
         ],
-        4,
+        4.8,
         6.5,
       ),
-      p.cavern(96, 26, 124, 38, 7.6, 0.62),
-      p.tunnel(
-        [
-          [98, -8],
-          [104, -22],
-          [100, -30],
-        ],
-        4,
-        8.7,
-      ),
-      p.cavern(88, -38, 118, -28, 9.8, 0.62),
+      p.cavern(98, 24, 122, 35, 7.6, 0.66),
       // the pillars and islands of the hall, put back in rock
-      p.rect(46, 10, 49, 13, true),
-      p.rect(62, 14, 65, 17, true),
-      p.rect(82, 10, 85, 13, true),
-      p.rect(98, 14, 101, 17, true),
-      p.rect(24, -19, 27, -16, true),
-      p.rect(40, -16, 43, -13, true),
-      p.rect(76, -20, 79, -17, true),
-      p.rect(96, -14, 99, -11, true),
-      p.ellipse(80, 2, 7, 5, 2.9, true),
+      p.rect(42, 11, 45, 14, true),
+      p.rect(80, 9, 83, 12, true),
+      p.rect(24, -14, 27, -11, true),
+      p.rect(42, -15, 45, -12, true),
+      p.rect(96, -9, 99, -6, true),
+      // the column, which the vault is in
+      p.ellipse(58.5, 1, 17, 8.6, 1.9, true),
+      p.ellipse(88, 0, 4, 3.5, 2.9, true),
       p.ellipse(34, -2, 5, 4, 3.7, true),
     ],
     holes: [h1, h2, h3],
-    heaps: [
-      richHeap(24, -12, 450, 12, 6),
-      richHeap(30, 16, 450, 12, 6),
-      richHeap(84, -16, 450, 12, 6),
-      richHeap(92, 13, 450, 12, 6),
-      richHeap(12, 32, 450, 12, 6),
-      richHeap(60, -33, 450, 12, 6),
-      richHeap(110, 32, 450, 12, 6),
-      richHeap(100, -31, 450, 12, 6),
-    ],
+    heaps: [hall1, cavern1, hall2, across, hall3, cavern3],
     vein: {
       ...p.pt(464, -24),
       every: 0.6,
@@ -909,24 +964,24 @@ const deep = (() => {
         [4, 0.03],
       ],
     },
-    cracks: [p.spot(120, -60), p.spot(280, -24), p.spot(400, -20), p.spot(280, -56)],
+    cracks: [p.spot(120, -60), p.spot(150, 40), p.spot(404, -28), p.spot(280, -64)],
     belts: [
-      beltTo('deep-belt-north', 'Conveyor, north-west hall', [30, 16], h1, 700),
-      beltTo('deep-belt-south', 'Conveyor, south-east hall', [84, -16], h2, 800),
+      { id: 'deep-belt-north', label: 'Conveyor, north-west hall', spec: beltThrough(hall1, h1, 10), cost: 1400 },
+      { id: 'deep-belt-south', label: 'Conveyor, south-east hall', spec: beltThrough(hall2, h2, 10), cost: 1600 },
     ],
     // one into the far hole, which has no belt, from the north, and one into a drain beside the south-west heap
     currents: [
       currentToHole('deep-spring', 'water', h3, 90, 34),
-      currentToDrain('deep-sump', 'water', -126, -78, 105, 16),
+      currentToDrain('deep-sump', 'water', p.pt(72, 0).x, p.pt(0, -48).y, 105, 16),
     ],
     entry: p.cutting(-28, -2, -12, 1, [-1, 0]),
     exit: null,
     secrets: [
       {
         wall: p.tiles(-12, 9, -9, 10),
-        chamber: { cx: p.mid(-10.5, 13.5)[0], cy: p.mid(-10.5, 13.5)[1], rx: 4.5, ry: 3, seed: 7.3 },
+        chamber: { cx: p.mid(-10.5, 13.5)[0], cy: p.mid(-10.5, 13.5)[1], rx: 3.8, ry: 3, seed: 7.3 },
         loot: {
-          coins: 120,
+          coins: 300,
           gems: [
             [4, 6],
             [5, 8],
@@ -934,21 +989,25 @@ const deep = (() => {
         },
       },
     ],
-    walls: [vault.wall],
+    walls: vault.walls,
     stashes: [vault.stash],
-    barrels: 6,
+    barrels: [
+      behind(hall1, h1),
+      behind(hall2, h2),
+      behind(hall3, h3),
+      behind(cavern1, h1),
+      behind(across, h2),
+      behind(cavern3, h3),
+    ],
     geodes: {
       count: 4,
       holds: [
-        [1, 5],
-        [2, 4],
-        [3, 4],
-        [4, 3],
+        [1, 10],
+        [2, 8],
+        [3, 6],
+        [4, 4],
       ],
     },
-    // twice the bodies of the East Gallery: the rest of the settling is done in the frames after, and the heaps are far
-    // down the way in from where the machine arrives
-    settle: 45,
     // a great length of rock face for its floor, with three times the lamps and four times the dressing of the East Gallery
     // at the usual spacing, and a frame over a third heavier to draw from high up; at these it draws no heavier than the East
     // Gallery does (see `smoke/budgets.spec.ts`), and keeps its neon, which goes from the future altogether below a share of 0.35

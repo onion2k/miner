@@ -224,8 +224,8 @@ function driveThrough(solid: Uint8Array) {
       after = { state: bot.state, coin: bot.coin };
       from = off();
     }
-    // and the machine gone, a second more of the drone's own
-    for (let f = 0; f < 60; f++) frame(0);
+    // and the machine gone, a little more of the drone's own, short of its giving up a push its blade came off
+    for (let f = 0; f < 45; f++) frame(0);
     return { met, gaveWay, passed, coin, after, turned: from - off(), on: bot.x, state: bot.state };
   });
 }

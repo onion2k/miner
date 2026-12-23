@@ -4,14 +4,14 @@
  */
 import { arrival, buildCave, chamberCentre, nearestHole, type Heap } from '../src/cave';
 import { RUN } from '../src/caves';
-import { BAR, KIND_VALUE, makeWorld, type Pusher } from '../src/physics';
+import { BAR, KINDS, KIND_VALUE, makeWorld, type Pusher } from '../src/physics';
 import { Dozer, BLADE_AT, separate, touching as inEachOther } from '../src/dozer';
-import { botHome } from '../src/game';
+import { SETTLE_STEPS, botHome } from '../src/game';
 import { Bot, BOT_SCALE, BOT_SPEC, Foreman, beltOf, stopAt } from '../src/tools';
 import { Nav } from '../src/nav';
 import { RightOfWay } from '../src/right-of-way';
 import type { Drive } from '../src/input';
-import { capacityOf } from '../src/stock';
+import { capacityOf, layHeap } from '../src/stock';
 import { caveStock, sourcesOf } from '../src/economy';
 
 export interface SimOptions {
@@ -87,28 +87,25 @@ function runSeeded(opts: SimOptions, seed: number) {
   const revealed = spec.secrets.map((_, k) => opts.secret && k === secret);
   // the way out shut, the walls standing: the drones work the cave, and go nowhere else
   const world = makeWorld(capacityOf(spec).bodies, cave.solid(false, revealed), cave.grid, cave.holes);
-  // the cave's heaps, as the game drops them, and the chamber's loot if it is open
+  // the cave's heaps, as the game lays them, and the chamber's loot if it is open
   const origin = new Uint8Array(world.capacity);
-  const dropHeap = (h: Heap, from: number) => {
-    const R = Math.sqrt(h.coins) * 0.36 + 1.5,
-      H = Math.sqrt(h.coins) * 0.3 + 1.5;
-    const drop = (kind: number) => {
-      const z = 1 + Math.random() * H;
-      const rr = R * (1 - z / (H + 2)) * Math.sqrt(Math.random()),
-        a = Math.random() * Math.PI * 2;
-      const i = world.spawn(kind, h.x + Math.cos(a) * rr, h.y + Math.sin(a) * rr, z);
+  const layOne = (h: Heap, from: number) => {
+    const counts = new Array<number>(KINDS).fill(0);
+    counts[0] = h.coins;
+    for (const [kind, n] of h.gems) counts[kind] += n;
+    layHeap(world, cave.grid, h, counts, Math.random, (kind, x, y, z) => {
+      const i = world.spawn(kind, x, y, z);
       if (i >= 0) origin[i] = from;
-    };
-    for (let k = 0; k < h.coins; k++) drop(0);
-    for (const [kind, n] of h.gems) for (let k = 0; k < n; k++) drop(kind);
+      return i;
+    });
   };
-  for (const h of spec.heaps) dropHeap(h, 0);
+  for (const h of spec.heaps) layOne(h, 0);
   const loot =
     opts.secret && secret >= 0
       ? { ...spec.secrets[secret].loot, x: chamberCentre(cave, secret)[0], y: chamberCentre(cave, secret)[1] }
       : null;
-  if (loot) dropHeap(loot, sources.chamber(secret));
-  for (let i = 0; i < 90; i++) world.step(DT, () => {});
+  if (loot) layOne(loot, sources.chamber(secret));
+  for (let i = 0; i < SETTLE_STEPS; i++) world.step(DT, () => {});
   if (opts.belt && spec.belts.length) world.belts = spec.belts.map((b) => beltOf(b.spec));
 
   const nav = new Nav(world.solid, cave.grid, cave.holes);

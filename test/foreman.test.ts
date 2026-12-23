@@ -34,7 +34,7 @@ const LONG_ROOM: CaveSpec = {
   secrets: [],
   walls: [],
   stashes: [],
-  barrels: 0,
+  barrels: [],
 };
 const cave = buildCave(LONG_ROOM);
 const DT = 1 / 60;

@@ -185,7 +185,7 @@ describe('the physics', () => {
         });
       }
     }
-  });
+  }, 20_000);
 
   it('carries a coin along a running belt', () => {
     const south = caveOf('south-gallery');

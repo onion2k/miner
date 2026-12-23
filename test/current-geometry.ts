@@ -4,6 +4,7 @@
  * built the cave round it. A current that breaks one is a line saying which.
  */
 import { OPEN, TILE, nearCutting, type Cave, type CurrentSpec, type HoleSpec } from '../src/cave';
+import { pileReach } from '../src/pile';
 
 /** How far a point is from a segment, and how far along it, 0 to 1. */
 export function toSegment(
@@ -84,7 +85,7 @@ export function routeProblems(
 
   // heaps, with the margin a lamp or barrel keeps
   for (const h of spec.heaps) {
-    const reach = Math.sqrt(h.coins) * 0.36 + 1.5;
+    const reach = pileReach(h.coins);
     if (toSegment(h.x, h.y, me).d < reach + half + 1)
       out.push(`it touches the heap at ${h.x.toFixed(0)},${h.y.toFixed(0)}`);
   }
@@ -112,7 +113,7 @@ export function routeProblems(
     for (const h of cave.holes)
       if (Math.hypot(h.x - drain.x, h.y - drain.y) < h.radius + drain.radius + 6) out.push('the drain is by a hole');
     for (const h of spec.heaps)
-      if (Math.hypot(h.x - drain.x, h.y - drain.y) < Math.sqrt(h.coins) * 0.36 + 1.5 + drain.radius + 2)
+      if (Math.hypot(h.x - drain.x, h.y - drain.y) < pileReach(h.coins) + drain.radius + 2)
         out.push('the drain is in a heap');
   }
   for (const o of others)

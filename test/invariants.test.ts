@@ -25,6 +25,34 @@ describe('the invariants of a run', () => {
     },
   );
 
+  it('notice a coin left asleep on nothing, once footing has had time to look under it', () => {
+    withSeed(1, () => {
+      const game = newGame();
+      const { x, y } = game.cave.holes[0];
+      game.stock.spawn(0, x, y + 12, 5);
+      const slot = [...Array(game.world.count).keys()].find((i) => game.world.alive[i] && game.world.z[i] === 5)!;
+      game.world.asleep[slot] = 1;
+      // a sweep of footing has to have gone by before it can be said to have missed it
+      expect(checkInvariants(game)).toEqual([]);
+      for (let f = 0; f < 30; f++) game.step(DT, still);
+      expect(checkInvariants(game), 'not yet').toEqual([]);
+      for (let f = 0; f < 60; f++) game.step(DT, still);
+      expect(checkInvariants(game).join('\n')).toContain('hanging: coin');
+      // and what has something under it is not hanging
+      game.world.z[slot] = game.world.r[slot];
+      expect(checkInvariants(game)).toEqual([]);
+    });
+  });
+
+  it('let a pile lie: coins on coins, asleep, are held up', () => {
+    withSeed(1, () => {
+      const game = gameIn('south-gallery');
+      checkInvariants(game);
+      for (let f = 0; f < 120; f++) game.step(DT, still);
+      expect(checkInvariants(game)).toEqual([]);
+    });
+  });
+
   it('notice a save that is not in a cave of the run, or not in the cave the game is in', () => {
     const game = newGame();
     game.economy.save.cave = 'the-moon';

@@ -79,7 +79,10 @@ export function leftHangingBy(cave: string, belt: string, seed: number): number 
   });
 }
 
-/** Rock gone from a cave at rest wakes the coins put down against it, and nothing further than a tile and a bit off. */
+/**
+ * Rock gone from a cave at rest wakes the coins put down against it, and nothing further than a tile and a bit off: but
+ * for a wall, whose going shoves what is banked behind it, as far in as that shove reaches.
+ */
 export function wakesWhatLeansOn(cave: string, { cell, act }: Rock) {
   const game = withSeed(1, () => gameIn(cave));
   const { world } = game;
@@ -116,6 +119,7 @@ export function wakesWhatLeansOn(cave: string, { cell, act }: Rock) {
         return Math.hypot(world.x[i] - cx, world.y[i] - cy);
       }),
     );
-  expect(woken.filter((i) => off(i) > 8)).toHaveLength(0);
+  const reach = cell >= BRICK && cell < EXIT ? 16 : 8;
+  expect(woken.filter((i) => off(i) > reach)).toHaveLength(0);
   expect(sleeping(world).length, 'the rest of the cave sleeps on').toBeGreaterThan(500);
 }

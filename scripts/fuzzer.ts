@@ -1,7 +1,8 @@
 /**
  * The game played by a monkey: the real game, without the picture, driven
  * at random and made to do at random everything a player can make happen —
- * charging walls, chambers, lamps and barrels; driving at a drone; pushing anything at all down
+ * charging walls, chambers, lamps and barrels; blowing a pile from behind; opening a side room at both ends;
+ * driving at a drone; pushing anything at all down
  * the hole, or onto a current or down a drain; raising the scoop with what is in it,
  * carrying it, setting it down and tipping it out; changing from the blade to the scoop and
  * back, whatever it holds; setting barrels off; buying things; opening the way out and
@@ -21,8 +22,9 @@ import { RUN } from '../src/caves';
 import { Economy, memoryStore } from '../src/economy';
 import { Game, type GameEvents } from '../src/game';
 import { checkInvariants } from '../src/invariants';
+import { pileReach } from '../src/pile';
 import { BARREL_KIND, GEODE_KIND, KIND_NAME, KIND_RADIUS } from '../src/physics';
-import { wallTiles } from '../src/walls';
+import { stashBehind, wallTiles } from '../src/walls';
 import { onward } from './run';
 
 const DT = 1 / 60;
@@ -57,6 +59,51 @@ function seeded(n: number): () => number {
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 4294967296;
   };
+}
+
+/** How far round the machine what may be riding on it lies, and how far round a body what may be lying on it does. */
+const LIFTED = 8,
+  AGAINST = 3;
+/** How far back from a barrel the machine stands to drive into it. */
+const RUN_UP = 9;
+/** How many coins have to be left by a barrel for it to have a pile worth blowing. */
+const A_PILE = 100;
+
+/**
+ * Where to drive into a barrel from so that its blast is behind a pile: for every barrel with a pile by it, a place on
+ * the far side of the barrel from the pile, facing it, that is not in the rock.
+ */
+export function behindBarrels(game: Game) {
+  const { world, cave, nav } = game;
+  const out: { barrel: number; heap: { x: number; y: number }; x: number; y: number; yaw: number }[] = [];
+  const coins = [...Array(world.count).keys()].filter((i) => world.alive[i] && world.kind[i] === 0);
+  for (const heap of cave.spec.heaps) {
+    const reach = pileReach(heap.coins);
+    if (coins.filter((i) => Math.hypot(world.x[i] - heap.x, world.y[i] - heap.y) < reach).length < A_PILE) continue;
+    for (let barrel = 0; barrel < world.count; barrel++) {
+      if (!world.alive[barrel] || world.kind[barrel] !== BARREL_KIND) continue;
+      const dx = world.x[barrel] - heap.x,
+        dy = world.y[barrel] - heap.y,
+        far = Math.hypot(dx, dy);
+      if (far < 1 || far > reach + 6) continue;
+      const x = world.x[barrel] + (dx / far) * RUN_UP,
+        y = world.y[barrel] + (dy / far) * RUN_UP;
+      const tile = nav.tileOf(x, y);
+      if (tile >= 0 && !world.solid[tile]) out.push({ barrel, heap, x, y, yaw: Math.atan2(-dy, -dx) });
+    }
+  }
+  return out;
+}
+
+/**
+ * A wall of a side room still standing, to bring down: any of them, so that a room that has lost one wall loses the
+ * other. Charging and hitting walls at random brings one down often and both hardly ever. Nothing once every room is
+ * open.
+ */
+export function roomWallToBreak(game: Game, random: () => number): number | undefined {
+  const { cave, economy } = game;
+  const standing = cave.spec.walls.map((_, w) => w).filter((w) => stashBehind(cave, w) && !economy.save.walls[w]);
+  return standing[Math.floor(random() * standing.length)];
 }
 
 /** Play `frames` frames of the game at random from `seed`. */
@@ -129,6 +176,24 @@ export function fuzz(seed: number, frames: number): FuzzResult {
       }
       return [game.cave.holes[0].x + 12, game.cave.holes[0].y];
     };
+    /**
+     * The machine lifted and set down elsewhere, which only the monkey can do. What was riding on it is woken, as
+     * driving out from under it would: a coin left asleep where the machine had been is the monkey's doing, not a fault.
+     */
+    const lift = (to: { x: number; y: number; yaw: number; speed: number }) => {
+      // one by one, and not `wakeNear`, which passes over what is already awake: that could be put to sleep in the
+      // air on the next step, at the end of a window it had spent at rest on the machine
+      const { world } = game;
+      for (let i = 0; i < world.count; i++)
+        if (world.alive[i] && Math.hypot(world.x[i] - game.dozer.x, world.y[i] - game.dozer.y) < LIFTED) world.wake(i);
+      Object.assign(game.dozer, to);
+    };
+    /** A body about to be moved by hand: what lies against it is woken first, as anything that pushed it out would. */
+    const pluck = (i: number) => {
+      const { world } = game;
+      for (let j = 0; j < world.count; j++)
+        if (world.alive[j] && Math.hypot(world.x[j] - world.x[i], world.y[j] - world.y[i]) < AGAINST) world.wake(j);
+    };
     const act = (name: string, detail: string) => {
       count(done, name);
       log.push(`frame ${frame}: ${name} ${detail}`);
@@ -149,7 +214,7 @@ export function fuzz(seed: number, frames: number): FuzzResult {
           const at = somewhere();
           if (!at) return;
           const [x, y] = openNear(at[0] + between(-8, 8), at[1] + between(-8, 8));
-          Object.assign(game.dozer, { x, y, yaw: between(0, Math.PI * 2), speed: 0 });
+          lift({ x, y, yaw: between(0, Math.PI * 2), speed: 0 });
           act('teleport', `${x.toFixed(1)},${y.toFixed(1)}`);
         },
       ],
@@ -163,7 +228,7 @@ export function fuzz(seed: number, frames: number): FuzzResult {
           if (game.economy.save.scoop && random() < 0.5) game.economy.buy(random() < 0.5 ? 'fit:blade' : 'fit:scoop');
           const a = between(0, Math.PI * 2);
           const [x, y] = openNear(at[0] - Math.cos(a) * 10, at[1] - Math.sin(a) * 10);
-          Object.assign(game.dozer, { x, y, yaw: Math.atan2(at[1] - y, at[0] - x), speed: between(0, 14) });
+          lift({ x, y, yaw: Math.atan2(at[1] - y, at[0] - x), speed: between(0, 14) });
           drive = { throttle: 1, steer: between(-0.2, 0.2) };
           busy = Math.floor(between(40, 120));
           act('charge', `at ${at[0].toFixed(1)},${at[1].toFixed(1)} from ${x.toFixed(1)},${y.toFixed(1)}`);
@@ -180,7 +245,7 @@ export function fuzz(seed: number, frames: number): FuzzResult {
           const { x: bx, y: by } = near;
           const a = between(0, Math.PI * 2);
           const [x, y] = openNear(bx - Math.cos(a) * 14, by - Math.sin(a) * 14);
-          Object.assign(dozer, { x, y, yaw: Math.atan2(by - y, bx - x), speed: between(0, 11) });
+          lift({ x, y, yaw: Math.atan2(by - y, bx - x), speed: between(0, 11) });
           drive = { throttle: 1, steer: between(-0.2, 0.2) };
           busy = Math.floor(between(60, 180));
           act('at a drone', `${near.dozer.owner} at ${bx.toFixed(1)},${by.toFixed(1)}`);
@@ -195,6 +260,7 @@ export function fuzz(seed: number, frames: number): FuzzResult {
           if (i === undefined) return;
           // over one of the cave's holes: the world's middle is rock in most caves, and a body put there is in it
           const hole = pick(game.cave.holes)!;
+          pluck(i);
           world.x[i] = hole.x + between(-1, 1);
           world.y[i] = hole.y + between(-1, 1);
           world.z[i] = 2;
@@ -216,6 +282,7 @@ export function fuzz(seed: number, frames: number): FuzzResult {
           const len = Math.hypot(c.x1 - c.x0, c.y1 - c.y0);
           const along = between(1, len * 0.5),
             across = between(-c.width * 0.4, c.width * 0.4);
+          pluck(i);
           world.x[i] = c.x0 + ((c.x1 - c.x0) / len) * along - ((c.y1 - c.y0) / len) * across;
           world.y[i] = c.y0 + ((c.y1 - c.y0) / len) * along + ((c.x1 - c.x0) / len) * across;
           world.z[i] = 1.2;
@@ -234,6 +301,7 @@ export function fuzz(seed: number, frames: number): FuzzResult {
           const slots = [...Array(world.count).keys()].filter((i) => world.alive[i] && !world.carried[i]);
           const i = pick(slots);
           if (i === undefined) return;
+          pluck(i);
           world.x[i] = drain.x + between(-1, 1);
           world.y[i] = drain.y + between(-1, 1);
           world.z[i] = 2;
@@ -331,11 +399,42 @@ export function fuzz(seed: number, frames: number): FuzzResult {
               ox ? (ox > 0 ? x0 : x1) : (x0 + x1) / 2,
               oy ? (oy > 0 ? y0 : y1) : (y0 + y1) / 2,
             );
-            Object.assign(game.dozer, { x: x - ox * 12, y: y - oy * 12, yaw: Math.atan2(oy, ox), speed: 0 });
+            lift({ x: x - ox * 12, y: y - oy * 12, yaw: Math.atan2(oy, ox), speed: 0 });
           }
           hand.pilot = new Autopilot(game, 'rusher', { shop: false });
           busy = 900;
           act('drive out', `of ${economy.save.cave} from ${game.dozer.x.toFixed(1)},${game.dozer.y.toFixed(1)}`);
+        },
+      ],
+      [
+        4,
+        () => {
+          // at a barrel from beyond it, so that it goes off behind its pile: stood where a player would drive from,
+          // and driven into it
+          const place = pick(behindBarrels(game));
+          if (!place) return;
+          const { barrel, x, y, yaw } = place;
+          lift({ x, y, yaw, speed: 0 });
+          drive = { throttle: 1, steer: 0 };
+          busy = Math.floor(between(60, 120));
+          act('blow a pile from behind', `barrel ${barrel} from ${x.toFixed(1)},${y.toFixed(1)}`);
+        },
+      ],
+      [
+        3,
+        () => {
+          // a side room's wall brought down with the machine at it, so that what is packed behind it pours out with
+          // the machine in the doorway, and in time the other with it
+          const w = roomWallToBreak(game, random);
+          if (w === undefined) return;
+          const tiles = wallTiles(game.cave, w);
+          const [tx, ty] = tiles[Math.floor(tiles.length / 2)];
+          const [x, y] = openNear(tx, ty);
+          lift({ x, y, yaw: Math.atan2(ty - y, tx - x), speed: 0 });
+          drive = { throttle: 1, steer: 0 };
+          busy = Math.floor(between(20, 60));
+          game.economy.hitWall(w, 1000);
+          act('a side room’s wall', `${w}`);
         },
       ],
       [
@@ -376,7 +475,7 @@ export function fuzz(seed: number, frames: number): FuzzResult {
           // facing it, from where it can be driven at: a little way back
           const yaw = between(0, Math.PI * 2);
           const [bx, by] = openNear(x - Math.cos(yaw) * 5, y - Math.sin(yaw) * 5);
-          Object.assign(game.dozer, { x: bx, y: by, yaw: Math.atan2(at[1] - by, at[0] - bx), speed: 0 });
+          lift({ x: bx, y: by, yaw: Math.atan2(at[1] - by, at[0] - bx), speed: 0 });
           drive = { throttle: between(0, 0.8), steer: between(-0.3, 0.3) };
           busy = Math.floor(between(20, 90));
           const either = () => (random() < 0.5 ? 'lift' : 'tip');
