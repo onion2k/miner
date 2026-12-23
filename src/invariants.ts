@@ -39,7 +39,8 @@ const hung = new WeakMap<Game, Map<number, { x: number; y: number; z: number; si
 
 /**
  * The bodies asleep off the floor with nothing lower near enough to hold them up, seen so for `HANG_FOR` in the same
- * place. It looks for itself and asks nothing of footing, which is what it is checking.
+ * place. It looks for itself and asks nothing of footing, which is what it is checking. A machine holds up what lies on
+ * it, as a pile blown over a parked one does.
  */
 function hanging(game: Game): number[] {
   const { world } = game;
@@ -53,7 +54,19 @@ function hanging(game: Game): number[] {
     if (cell) cell.push(i);
     else cells.set(k, [i]);
   }
+  const onMachine = (i: number) =>
+    world.pushers.some((p) => {
+      const c = Math.cos(p.yaw),
+        s = Math.sin(p.yaw),
+        dx = x[i] - p.x,
+        dy = y[i] - p.y;
+      const over = z[i] - r[i] - (p.z + p.hz);
+      return (
+        Math.abs(over) < NEAR && Math.abs(c * dx + s * dy) < p.hx + r[i] && Math.abs(c * dy - s * dx) < p.hy + r[i]
+      );
+    });
   const borne = (i: number) => {
+    if (onMachine(i)) return true;
     const cx = Math.floor(x[i] / CELL),
       cy = Math.floor(y[i] / CELL);
     for (let dx = -1; dx <= 1; dx++)

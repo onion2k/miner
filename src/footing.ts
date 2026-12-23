@@ -97,7 +97,12 @@ export class Footing {
     }
     for (let i = 0; i < world.count; i++) {
       if (!alive[i] || !asleep[i] || carried[i] || z[i] <= r[i] + OFF) continue;
-      if (!this.stirred[this.cellY(y[i]) * cols + this.cellX(x[i])] || this.borne(world, i)) continue;
+      if (!this.stirred[this.cellY(y[i]) * cols + this.cellX(x[i])]) continue;
+      // held up by a body, it is not lying on something else: if it was let be here once, that is over
+      if (this.borne(world, i)) {
+        woken[i * 3] = NaN;
+        continue;
+      }
       // woken here before and back where it was: something holds it that is not a body, and it is let lie
       if (
         Math.abs(woken[i * 3] - x[i]) < NEAR &&

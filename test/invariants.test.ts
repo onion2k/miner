@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { EXIT } from '../src/cave';
+import { HULL_HALF } from '../src/dozer';
 import { checkInvariants } from '../src/invariants';
 import type { Row } from '../src/ledger';
 import { RUN, gameIn, newGame, withSeed } from './helpers';
@@ -41,6 +42,34 @@ describe('the invariants of a run', () => {
       // and what has something under it is not hanging
       game.world.z[slot] = game.world.r[slot];
       expect(checkInvariants(game)).toEqual([]);
+    });
+  });
+
+  it('let a coin lie on a parked machine, and not over one, nor where one was', () => {
+    withSeed(1, () => {
+      const game = newGame();
+      const { dozer, world } = game;
+      const { x, y } = game.cave.holes[0];
+      const top = 2 * HULL_HALF[2];
+      game.stock.spawn(0, x, y + 14, 5);
+      const slot = [...Array(world.count).keys()].find((i) => world.alive[i] && world.z[i] === 5)!;
+      /** What is said of the coin asleep at a height for two seconds, with the machine parked at a place. */
+      const said = (z: number, parked: number) => {
+        for (let f = 0; f <= 120; f++) {
+          Object.assign(dozer, { x: parked, y: y + 14, speed: 0 });
+          game.step(DT, still);
+          world.x[slot] = x;
+          world.y[slot] = y + 14;
+          world.z[slot] = z;
+          world.asleep[slot] = 1;
+          if (f % 20 === 0) checkInvariants(game);
+        }
+        return checkInvariants(game).join('\n');
+      };
+      const roof = top + world.r[slot];
+      expect(said(roof, x), 'on its roof').toBe('');
+      expect(said(roof + 1, x), 'a unit over it').toContain('hanging: coin');
+      expect(said(roof, x - 12), 'the machine gone from under it').toContain('hanging: coin');
     });
   });
 
