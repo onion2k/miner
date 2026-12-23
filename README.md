@@ -134,9 +134,11 @@ ramming one, or a drone pushing it about, only moves it, and one pushed down
 the hole whole is only gone. (The Deep's biome is also called geode; the body
 is `src/geode-stones.ts`.)
 
-Every cave has a current or two, strips of the floor that are always running,
-water in most, lava in the East Gallery and ice in the North Vault, and they
-carry what lies on them as a conveyor does, whatever they are made of. One that
+Every cave has a current or two, rivers that are always running, water in most,
+lava in the East Gallery and ice in the North Vault, and they carry what lies on
+them as a conveyor does, whatever they are made of. Each rises at the foot of the
+rock, winds across the floor, wider as it goes, and pours over the edge of what
+it runs to. One that
 runs into a hole is a help: what it carries is banked. One that ends in a drain,
 a hole that pays nothing, is a loss: what goes down it is gone from the cave, so
 the cave's share banked rises without the bank, and a cave can always be cleared;
@@ -148,7 +150,8 @@ drain. Each is drawn as what flows, by the renderer's flowing surfaces and the
 game's own clock, so a game stopped stands still: water ripples and glints under
 the headlights, with foam along its banks; lava is dark plates drifting on cracks
 that glow, and lights what lies beside it; ice is a frosted slide with snow
-drifting down it. The picture moves at the pace of what the current carries.
+drifting down it. The flow turns with the bends, and the floor beside it is damp,
+scorched or frosted. The picture moves at the pace of what the current carries.
 
 The cave is pitch black. What you see by is the dozer's own lights, the
 drones', and the lamps on posts along the cave's edges. Drive into a lamp and it goes over,
@@ -325,7 +328,8 @@ cave in one go: the Hollow cleared and driven out of with the keys, through the 
     src/game.ts           the game without the picture: a step of everything that happens, told as events
     src/debug.ts          window.pushminer, the test API
     src/invariants.ts     the rules that must always hold, whatever has been played
-    src/currents.ts       the currents' strips and drains: where each is, the pace of what one carries, and how each flow looks
+    src/currents.ts       the currents' courses and drains: the line each winds along, the pace of what one carries, and how each flow looks
+    src/river.ts          a current's picture: its bed and banks along the course, the foam, the pour over the edge, and the stones it rises from
         src/caves.ts          the seven caves, as content: shapes, piles, belts, currents, rooms and barrels
     src/pile.ts           where each coin and gem of a heap is laid
     src/rooms.ts          the side rooms' and chambers' doors: where their loot is piled, and the shove that lets it out

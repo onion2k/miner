@@ -771,10 +771,11 @@ describe('the scoop’s edge cases', () => {
 
     const hollow = scene(2);
     const brook = hollow.cave.currents[0];
+    const [head, end] = [brook.course[0], brook.course[brook.course.length - 1]];
     Object.assign(hollow.dozer, {
-      x: brook.x0 - 4.3,
-      y: brook.y0,
-      yaw: Math.atan2(brook.y1 - brook.y0, brook.x1 - brook.x0),
+      x: head[0] - 4.3,
+      y: head[1],
+      yaw: Math.atan2(end[1] - head[1], end[0] - head[0]),
       speed: 0,
     });
     hollow.dozer.keepOffRock();

@@ -31,7 +31,7 @@ import {
   type Cave,
   type CurrentSpec,
 } from '../src/cave';
-import { drainOf } from '../src/currents';
+import { courseOf, drainOf } from '../src/currents';
 import { RUN } from '../src/caves';
 import { PILE_LAYERS, PILE_STEP, pileReach } from '../src/pile';
 import { HAUL_LIMIT, haulField, haulOf } from './hauls';
@@ -192,21 +192,16 @@ export function drawCave(cave: Cave, scale = 7): { width: number; height: number
       }
   }
   for (const c of cave.currents) {
-    line(c.x0, c.y0, c.x1, c.y1, FLOWS[c.flow], Math.max(1, Math.round((c.width / TILE) * scale * 0.5)), 0.9);
+    // a line from bank to bank at every sample, close enough together to fill it
+    const { samples } = courseOf(c);
+    for (const { x, y, ux, uy, width } of samples) {
+      const h = width / 2;
+      line(x - uy * h, y + ux * h, x + uy * h, y - ux * h, FLOWS[c.flow], 1, 0.6);
+    }
     // a bar across its end, and an arrow's head on it, so the way it runs can be read
-    const len = Math.hypot(c.x1 - c.x0, c.y1 - c.y0),
-      ux = (c.x1 - c.x0) / len,
-      uy = (c.y1 - c.y0) / len;
-    line(
-      c.x1 - uy * (c.width / 2),
-      c.y1 + ux * (c.width / 2),
-      c.x1 + uy * (c.width / 2),
-      c.y1 - ux * (c.width / 2),
-      [255, 255, 255],
-      0,
-    );
-    for (const s of [-1, 1])
-      line(c.x1, c.y1, c.x1 - ux * 6 - s * uy * 3, c.y1 - uy * 6 + s * ux * 3, [255, 255, 255], 0);
+    const { x, y, ux, uy, width } = samples.at(-1)!;
+    line(x - uy * (width / 2), y + ux * (width / 2), x + uy * (width / 2), y - ux * (width / 2), [255, 255, 255], 0);
+    for (const s of [-1, 1]) line(x, y, x - ux * 6 - s * uy * 3, y - uy * 6 + s * ux * 3, [255, 255, 255], 0);
   }
   for (const d of cave.drains) {
     const flow = cave.currents.find((c) => c.drain && Math.hypot(drainDistance(c, d)) < 1e-6)?.flow ?? 'water';
@@ -256,10 +251,15 @@ export function drawCave(cave: Cave, scale = 7): { width: number; height: number
       `  heap ${k} at ${h.x},${h.y}: ${haul.toFixed(0)} along the floor${long > haul + 1 ? `, ${long.toFixed(0)} with the walls standing` : ''}, ${straight.toFixed(0)} straight${haul > limit ? '  OVER' : ''}`,
     );
   });
-  for (const c of cave.currents)
+  for (const c of cave.currents) {
+    const { samples, length } = courseOf(c);
+    const [head, end] = [samples[0], samples.at(-1)!];
+    const widths = samples.map((s) => s.width);
+    const [thin, wide] = [Math.min(...widths), Math.max(...widths)];
     notes.push(
-      `  current ${c.id}: ${c.flow}, ${Math.hypot(c.x1 - c.x0, c.y1 - c.y0).toFixed(0)} long and ${c.width} wide at ${c.speed}, ${c.x0.toFixed(0)},${c.y0.toFixed(0)} to ${c.x1.toFixed(0)},${c.y1.toFixed(0)}, ${c.drain ? 'into a drain' : 'to a hole'}`,
+      `  current ${c.id}: ${c.flow}, ${length.toFixed(0)} long and ${thin === wide ? wide : `${thin} to ${wide}`} wide at ${c.speed}, ${head.x.toFixed(0)},${head.y.toFixed(0)} to ${end.x.toFixed(0)},${end.y.toFixed(0)}, ${c.drain ? 'into a drain' : 'to a hole'}`,
     );
+  }
   return { width, height, rgb, notes };
 }
 

@@ -109,11 +109,11 @@ export class Minimap {
     // the currents, in what they are made of, and each drain a dark pit ringed in the same: nothing like a hole's green
     ctx.lineWidth = 2.6 * px;
     ctx.lineCap = 'butt';
+    ctx.lineJoin = 'round';
     for (const c of view.currents) {
       ctx.strokeStyle = FLOW_MAP[c.flow];
       ctx.beginPath();
-      ctx.moveTo(c.x0, c.y0);
-      ctx.lineTo(c.x1, c.y1);
+      for (const p of c.line) ctx.lineTo(p.x, p.y);
       ctx.stroke();
     }
     for (const d of view.drains) {

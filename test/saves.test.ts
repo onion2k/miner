@@ -43,7 +43,8 @@ const KEPT: Record<string, Record<string, unknown>> = {
   '15-toll.json': { cave: 'warrens', scoop: 2, toll: 1200 },
   '16-ledger.json': { cave: 'warrens', scoop: 2, toll: 1200 },
   '17-fitted.json': { cave: 'warrens', scoop: 2, toll: 1200, fitted: 'blade' },
-  '18-redrawn.json': { cave: 'east-gallery', layout: LAYOUT, belts: ['east-belt'], engine: 3 },
+  '18-redrawn.json': { cave: 'east-gallery', belts: ['east-belt'], engine: 3 },
+  '19-rivers.json': { cave: 'east-gallery', layout: LAYOUT, belts: ['east-belt'], engine: 3, drained: 3 },
 };
 
 /** Whether a save was written before the caves were last drawn: it says nothing of which drawing it stands in, or another. */
@@ -74,6 +75,7 @@ const TOLLS: Record<string, number> = {
   '15-toll.json': 1200,
   '16-ledger.json': 1200,
   '17-fitted.json': 1200,
+  '18-redrawn.json': 548,
 };
 
 /**
@@ -98,6 +100,7 @@ const LANDS: Record<string, { cave: string; open: boolean; belts: string[] }> = 
   '15-toll.json': { cave: 'warrens', open: false, belts: [] },
   '16-ledger.json': { cave: 'warrens', open: false, belts: [] },
   '17-fitted.json': { cave: 'warrens', open: false, belts: [] },
+  '18-redrawn.json': { cave: 'east-gallery', open: false, belts: ['east-belt'] },
 };
 
 /** What the save of a cave just entered says of it, whichever cave: nothing done, and nothing said of what is left. */
@@ -119,7 +122,7 @@ function expectBegunAfresh(save: Save) {
 
 describe('saves from every shape the game has written', () => {
   it('has a file for every shape, oldest first, and says where each lands', () => {
-    expect(files.length).toBeGreaterThanOrEqual(18);
+    expect(files.length).toBeGreaterThanOrEqual(19);
     expect(files).toEqual(Object.keys(KEPT).sort());
     expect(Object.keys(LANDS).sort()).toEqual(files.filter(isOld));
   });
@@ -397,7 +400,7 @@ describe('a save from before the caves were drawn again (criterion 10)', () => {
   });
 
   it('keeps a save with one wall down, a belt bought, rubble and a barrel gone exactly, when it is current', () => {
-    const file = '18-redrawn.json';
+    const file = '19-rivers.json';
     const raw = JSON.parse(read(file)) as Save;
     const spec = specOf(raw.cave);
     expect(raw.walls.filter(Boolean), 'one of the room’s two walls down').toHaveLength(1);

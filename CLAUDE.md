@@ -43,8 +43,11 @@ the game to whatever it happened to draw that day.
   `caveLeft` the page swaps (`enter` in `main.ts`) to the next cave's game,
   static scene, track marks and camera, in the dark, timed and logged as
   `swap <id> <ms>`. What the minimap shows, and where, is `src/minimap.ts`'s; `hud.ts` only draws it.
-- Currents and drains: a current (`CurrentSpec`, in `caves.ts`) is a belt that
-  runs from the start, in the world's belt list; one to a hole is a drop-off
+- Currents and drains: a current (`CurrentSpec`, in `caves.ts`) winds along a `course` of points, each `[x, y, width]`,
+  and `courseOf` in `src/currents.ts` is the one line everything reads: the physics (`currentBelts`, short straight belts
+  in the world's belt list, running from the start), nav, the map, the picture (`src/river.ts`) and what is placed clear
+  of it. Nothing else works out a river's line for itself. It starts in the rock, turns 60° or more in all, and no bend is
+  tighter than 1.1 of its width, or what it carries jams on the inside. One to a hole is a drop-off
   for the nav, one that ends in a drain is not (`nav.onDrain`), and the foreman
   and the autopilot skip coins on any. A drain (`cave.drains`, `drainOf` in
   `src/currents.ts`) is a hole the world lists **after** `cave.holes`: the hole
@@ -108,8 +111,9 @@ What to copy the shape of, when building something new:
   (`bladePieces`, `bucketPieces` in `dozer.ts`), chosen by `DozerSpec.bucket`.
   The physics pushes with them and the picture is drawn from them, so what
   is seen is what is felt; a shape for one is a shape for both.
-- **Currents and drains:** `test/currents.test.ts` (every cave's routes held
-  clear of what stands in it, and one cave of each ending played),
+- **Currents and drains:** `test/course.test.ts` (the line, and the belts laid along it), `test/river.test.ts` (what is
+  drawn is what carries), `test/currents.test.ts` (every cave's routes held
+  clear of what stands in it, how far each winds, and one cave of each ending played),
   `test/slow/currents.test.ts` (every cave played), a step in
   `smoke/progress.spec.ts` for each ending, the fuzzer actions `onto a current`
   and `down the drain`, and pictures `current-water`, `current-lava`,

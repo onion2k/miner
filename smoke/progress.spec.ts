@@ -1012,15 +1012,18 @@ test('the end: the last cave, the Deep, cleared, and the vein runs', async ({ pa
   expect(problems).toEqual([]);
 });
 
-/** A coin of the cave moved to a point on a current, `along` from its head, and woken: its slot. */
+/**
+ * A coin of the cave moved to a point on a current's line, `along` from its head, and woken: its slot. The head is in the
+ * rock it rises from, and eight along is clear of it, with every bend still to come.
+ */
 async function coinOnCurrent(page: Page, current: number, along: number): Promise<number> {
   return page.evaluate(
     ([k, d]) => {
       const api = window.pushminer!;
       const c = api.content().currents[k];
-      const len = Math.hypot(c.to.x - c.from.x, c.to.y - c.from.y);
       const coin = api.bodies('coin')[0];
-      api.place(coin.slot, c.from.x + ((c.to.x - c.from.x) / len) * d, c.from.y + ((c.to.y - c.from.y) / len) * d, 1.2);
+      const at = c.line.find((s) => s.along >= d)!;
+      api.place(coin.slot, at.x, at.y, 1.2);
       return coin.slot;
     },
     [current, along] as const,
@@ -1050,7 +1053,7 @@ test('a coin at the head of a current to a hole is banked, in the Hollow, with n
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   expect(await clocks(), 'two frames on with the game stopped, nothing has flowed').toEqual([t, drawn]);
   const before = await page.evaluate(() => window.pushminer!.state());
-  await coinOnCurrent(page, 0, 2);
+  await coinOnCurrent(page, 0, 8);
   for (let f = 0; f < 60 * 20; f += 20) {
     await play(page, 20, 'a coin on a current to a hole');
     if ((await page.evaluate(() => window.pushminer!.state().bank)) > before.bank) break;
@@ -1078,7 +1081,7 @@ test('a coin on a current to a drain is lost, in the South Gallery: the bank as 
   const { drains } = content;
   await page.evaluate(([x, y]) => window.pushminer!.teleport(x + 12, y, Math.PI), [drains[0].x, drains[0].y]);
   const before = await page.evaluate(() => window.pushminer!.state());
-  await coinOnCurrent(page, 0, 2);
+  await coinOnCurrent(page, 0, 8);
   await page.evaluate(() => window.pushminer!.events());
   for (let f = 0; f < 60 * 20; f += 20) {
     await play(page, 20, 'a coin on a current to a drain');

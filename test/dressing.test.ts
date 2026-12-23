@@ -25,13 +25,13 @@ function dressed(spec: CaveSpec) {
   return { cave, decor: decorate(spec, terrain.samples) };
 }
 
-/** The hashes of the lamps, props and feature lights of each cave that asks for neither, as they were approved. */
+/** The hashes of the lamps, props and feature lights of each cave that asks for neither, as they were approved: a cave's lamps again when its rivers were laid to wind, since they keep clear of them. */
 const APPROVED: Record<string, { lamps: string; props: string; lights: string }> = {
-  hollow: { lamps: '78420b42146ef453', props: '4f53cda18c2baa0c', lights: '4f53cda18c2baa0c' },
-  'south-gallery': { lamps: 'a8ec7f859696c83c', props: 'a8eae8c9eb2883dc', lights: 'c00a27a3f0b40ea1' },
-  'east-gallery': { lamps: '9b63304f3058fb6f', props: '4a42ab47e7fe39a6', lights: '97a47eb855a43026' },
-  'north-vault': { lamps: 'cf790dd90253ed17', props: '94ea02ba21bfdf11', lights: '5dc381113f98a496' },
-  'west-gallery': { lamps: 'd005288920a2b396', props: '792fd267273d9db4', lights: 'e488b8d0ab9d2687' },
+  hollow: { lamps: 'a26c8dd33db8ac72', props: '4f53cda18c2baa0c', lights: '4f53cda18c2baa0c' },
+  'south-gallery': { lamps: '469c07e01fc18de2', props: 'a8eae8c9eb2883dc', lights: 'c00a27a3f0b40ea1' },
+  'east-gallery': { lamps: '100e493b0dd6b7c5', props: '4a42ab47e7fe39a6', lights: '97a47eb855a43026' },
+  'north-vault': { lamps: '8b7644e2a5837ce5', props: '94ea02ba21bfdf11', lights: '5dc381113f98a496' },
+  'west-gallery': { lamps: '06d3ee1e34c5926f', props: '792fd267273d9db4', lights: 'e488b8d0ab9d2687' },
 };
 
 describe('every cave that asks for no less of either', () => {

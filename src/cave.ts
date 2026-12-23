@@ -18,7 +18,7 @@
  * floor is z = 0.
  */
 
-import { drainOf } from './currents';
+import { drainOf, offCourse } from './currents';
 import { hash, noise } from './noise';
 import { pileReach } from './pile';
 
@@ -58,6 +58,9 @@ export type GemKind = 1 | 2 | 3 | 4 | 5;
 /** What a current is made of, which is how it looks: it carries the same whichever it is. */
 export type Flow = 'water' | 'lava' | 'ice';
 
+/** A place a current runs through, and how wide it is there. */
+export type CoursePoint = readonly [x: number, y: number, width: number];
+
 /**
  * A current: a strip of the floor that is always running, from one end to the
  * other, and carries what lies on it. One that runs to a hole helps; one that
@@ -67,11 +70,8 @@ export interface CurrentSpec {
   /** A stable name, as a belt's is. */
   id: string;
   flow: Flow;
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-  width: number;
+  /** The points it runs through, from its head to its end, two at least. The line between them is `courseOf`'s, in `currents.ts`. */
+  course: readonly CoursePoint[];
   speed: number;
   /** Present when it ends in a drain, where what it carries is lost. */
   drain?: { radius: number; depth: number };
@@ -756,11 +756,8 @@ function placeGeodes(cells: Uint8Array, spec: CaveSpec, grid: Grid, lamps: reado
 /** Whether a point is within `margin` of the side of any current, or of the drain it ends in. */
 function nearCurrent(spec: CaveSpec, x: number, y: number, margin: number): boolean {
   return (spec.currents ?? []).some((c) => {
-    const dx = c.x1 - c.x0,
-      dy = c.y1 - c.y0,
-      len2 = dx * dx + dy * dy || 1;
-    const k = Math.max(0, Math.min(1, ((x - c.x0) * dx + (y - c.y0) * dy) / len2));
-    if (Math.hypot(x - (c.x0 + dx * k), y - (c.y0 + dy * k)) < c.width / 2 + margin) return true;
+    const off = offCourse(c, x, y);
+    if (off.away < off.width / 2 + margin) return true;
     const drain = drainOf(c);
     return !!drain && Math.hypot(x - drain.x, y - drain.y) < drain.radius + margin;
   });

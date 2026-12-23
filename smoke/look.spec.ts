@@ -480,54 +480,44 @@ test.describe('what it looks like', () => {
   });
 
   // the currents, flowing: rippling water with foam at its banks, a crust of lava over glowing cracks, a frosted slide of ice.
-  // Each is seen from above and a little way off, the machine at its head facing along it, at the same moment of the game's
-  // clock every run, which is what the flow is drawn by.
-  async function currentScene(
-    page: Page,
-    id: string,
-    radius: number,
-    aimAt: 'middle' | 'drain' = 'middle',
-    // how far short of the current's head the machine stands
-    back = 10,
-  ) {
+  // Each is seen whole, from the rock it rises out of to what it runs down, from above and a little way off, with the
+  // machine standing in it part way down and facing along it, at the same moment of the game's clock every run, which is
+  // what the flow is drawn by.
+  async function currentScene(page: Page, id: string, radius: number, aimAt: 'whole' | 'drain' = 'whole') {
     await begin(page, inCave(id));
-    const { c, drain } = await page.evaluate(() => {
+    const { line, drain } = await page.evaluate(() => {
       const api = window.pushminer!.content();
-      return { c: api.currents[0], drain: api.drains.length ? api.drains[0] : null };
+      return { line: api.currents[0].line, drain: api.drains.length ? api.drains[0] : null };
     });
-    const len = Math.hypot(c.to.x - c.from.x, c.to.y - c.from.y);
-    const ux = (c.to.x - c.from.x) / len,
-      uy = (c.to.y - c.from.y) / len;
-    const at: [number, number, number] =
-      aimAt === 'drain'
-        ? [c.to.x - ux * 12, c.to.y - uy * 12, Math.atan2(uy, ux)]
-        : [c.from.x - ux * back, c.from.y - uy * back, Math.atan2(uy, ux)];
+    const part = (share: number) => line[Math.round((line.length - 1) * share)];
+    // short of the last bend for a drain, so that the machine is not over the edge it is a picture of
+    const by = part(aimAt === 'drain' ? 0.5 : 0.4),
+      middle = part(0.5);
     const look =
       aimAt === 'drain' && drain
-        ? { x: drain.x - ux * 6, y: drain.y - uy * 6, radius, polar: 0.9 }
-        : { x: (c.from.x + c.to.x) / 2, y: (c.from.y + c.to.y) / 2, radius, polar: 0.95 };
-    await scene(page, look, 120, at);
+        ? { x: drain.x, y: drain.y, radius, polar: 0.8, azimuth: Math.atan2(part(1).uy, part(1).ux) + 0.5 }
+        : { x: middle.x, y: middle.y, radius, polar: 0.85 };
+    await scene(page, look, 120, [by.x, by.y, Math.atan2(by.uy, by.ux)]);
     await hideStats(page);
   }
 
   test('a current of water, the Hollow’s brook running to the hole', async ({ page }) => {
     const problems = watch(page);
-    // on the brook's head, since a pile stands just behind it
-    await currentScene(page, 'hollow', 60, 'middle', 0);
+    await currentScene(page, 'hollow', 66);
     await expect(cave(page)).toHaveScreenshot('current-water.png', CANVAS_ONLY);
     expect(problems).toEqual([]);
   });
 
   test('a current of lava, the East Gallery’s, into its drain', async ({ page }) => {
     const problems = watch(page);
-    await currentScene(page, 'east-gallery', 60);
+    await currentScene(page, 'east-gallery', 70);
     await expect(cave(page)).toHaveScreenshot('current-lava.png', CANVAS_ONLY);
     expect(problems).toEqual([]);
   });
 
   test('a current of ice, the North Vault’s, fast, to the second hole', async ({ page }) => {
     const problems = watch(page);
-    await currentScene(page, 'north-vault', 60);
+    await currentScene(page, 'north-vault', 74);
     await expect(cave(page)).toHaveScreenshot('current-ice.png', CANVAS_ONLY);
     expect(problems).toEqual([]);
   });
@@ -536,7 +526,7 @@ test.describe('what it looks like', () => {
     page,
   }) => {
     const problems = watch(page);
-    await currentScene(page, 'south-gallery', 38, 'drain');
+    await currentScene(page, 'south-gallery', 34, 'drain');
     await expect(cave(page)).toHaveScreenshot('drain.png', CANVAS_ONLY);
     expect(problems).toEqual([]);
   });

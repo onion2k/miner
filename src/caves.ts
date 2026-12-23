@@ -19,6 +19,7 @@ import {
   TILE,
   type BeltOffer,
   type CaveSpec,
+  type CoursePoint,
   type CurrentSpec,
   type Cutting,
   type Flow,
@@ -93,66 +94,57 @@ function plan(cols: number, rows: number, hx: number, hy: number) {
   };
 }
 
-/** How wide a current is, but where a cave asks for another, and how deep and wide a drain is. */
-const CURRENT_WIDTH = 7;
+/** How deep and wide a drain is. */
 const DRAIN = { radius: 3.5, depth: 10 };
 /** How fast each flow runs: water and lava at about the pace of a belt, ice faster. */
 const FLOW_SPEED: Record<Flow, number> = { water: 9, lava: 9, ice: 13 };
 
 /**
- * A current that runs to a hole: it starts `from` units away from the hole's middle in the direction `deg`
- * degrees round it (0 east, 90 north), and runs at the hole, ending a rim's gap short of it so that the floor's
- * slope into the pit takes what it carries, as a belt's end does.
+ * A current's line, through the points given to the edge of the pit it runs to: each is x and y, in world units as
+ * `npm run caves:map` prints them, and how wide it is there. The first is in the rock it rises out of. The last stretch
+ * runs straight at the pit's middle and ends `gap` short of its rim, `width` wide, so that the floor's slope into the pit
+ * takes what it carries, as a belt's end does.
+ *
+ * No bend may be tighter than about its own width, or what it carries jams on the inside of it, and nothing that stands
+ * in the cave may be on it: `test/currents.test.ts` says which rule a route breaks.
  */
-function currentToHole(
-  id: string,
-  flow: Flow,
-  hole: HoleSpec,
-  deg: number,
-  from: number,
-  width = CURRENT_WIDTH,
-): CurrentSpec {
-  const a = (deg * Math.PI) / 180,
-    ux = Math.cos(a),
-    uy = Math.sin(a);
-  const end = hole.radius + HOLE_GAP;
-  return {
-    id,
-    flow,
-    x0: hole.x + ux * from,
-    y0: hole.y + uy * from,
-    x1: hole.x + ux * end,
-    y1: hole.y + uy * end,
-    width,
-    speed: FLOW_SPEED[flow],
-  };
+function courseTo(
+  pit: { x: number; y: number; radius: number },
+  gap: number,
+  width: number,
+  ...through: CoursePoint[]
+): CoursePoint[] {
+  const [x, y] = through[through.length - 1];
+  const off = Math.hypot(x - pit.x, y - pit.y),
+    end = (pit.radius + gap) / off;
+  return [...through, [pit.x + (x - pit.x) * end, pit.y + (y - pit.y) * end, width]];
 }
 
+/** A current that runs to a hole, through the points given, and is `width` wide when it gets there. */
+const riverTo = (id: string, flow: Flow, hole: HoleSpec, width: number, ...through: CoursePoint[]): CurrentSpec => ({
+  id,
+  flow,
+  course: courseTo(hole, HOLE_GAP, width, ...through),
+  speed: FLOW_SPEED[flow],
+});
+
 /**
- * A current that ends in a drain: it starts at (x, y), in world units as `npm run caves:map` prints them, and
- * runs `length` units in the direction `deg` degrees round (0 east, 90 north). The cave puts the drain a rim's
- * gap past its end (`DRAIN_GAP`), where the floor's slope takes what is carried over.
+ * A current that ends in a drain at a point, on a whole unit each way: that is the lattice the floor is drawn on, and a
+ * collar laid off it meets the floor in a ragged edge.
  */
-function currentToDrain(id: string, flow: Flow, x: number, y: number, deg: number, length: number): CurrentSpec {
-  const a = (deg * Math.PI) / 180;
-  // The drain's middle goes on a whole unit each way, which is the lattice the floor is drawn on: a collar laid
-  // off it meets the floor in a ragged edge. The current is turned the little it takes to run at where that puts it.
-  const past = DRAIN.radius + DRAIN_GAP;
-  const dx = Math.round(x + Math.cos(a) * (length + past)) - x,
-    dy = Math.round(y + Math.sin(a) * (length + past)) - y;
-  const reach = Math.hypot(dx, dy);
-  return {
-    id,
-    flow,
-    x0: x,
-    y0: y,
-    x1: x + (dx / reach) * (reach - past),
-    y1: y + (dy / reach) * (reach - past),
-    width: CURRENT_WIDTH,
-    speed: FLOW_SPEED[flow],
-    drain: { ...DRAIN },
-  };
-}
+const riverDown = (
+  id: string,
+  flow: Flow,
+  [x, y]: readonly [number, number],
+  width: number,
+  ...through: CoursePoint[]
+): CurrentSpec => ({
+  id,
+  flow,
+  course: courseTo({ x, y, radius: DRAIN.radius }, DRAIN_GAP, width, ...through),
+  speed: FLOW_SPEED[flow],
+  drain: { ...DRAIN },
+});
 
 /** How wide a conveyor is: near enough half of a big pile, so that one run through the middle of it carries most of it off. */
 const BELT_WIDTH = 11;
@@ -244,9 +236,11 @@ const hollow = (() => {
     vein: { ...p.pt(-26, -20), every: 1.2, coins: 1, gems: [[1, 0.04]] },
     cracks: [p.spot(-22, -14), p.spot(20, 10), p.spot(-28, -4), p.spot(34, 4)],
     belts: [],
-    // a brook from the mouth of the south bay into the hole, as wide as the belts: there are none to buy here, and what the
-    // barrels scatter is slow to gather with the first blade
-    currents: [currentToHole('hollow-brook', 'water', p.hole, 311, 18.5, BELT_WIDTH)],
+    // a brook that rises beside the way out and winds down into the hole, near as wide as the belts by the time it is there:
+    // there are none to buy here, and what the barrels scatter is slow to gather with the first blade
+    currents: [
+      riverTo('hollow-brook', 'water', p.hole, 10.5, [40, 12, 6], [32.5, 11.5, 6.8], [19.5, 1.2, 7.8], [14.5, 0, 9]),
+    ],
     entry: p.cutting(-28, -2, -6, 1, [-1, 0]),
     exit: p.cutting(11, -2, 27, 1, [1, 0]),
     secrets: [],
@@ -346,8 +340,20 @@ const southGallery = (() => {
     },
     cracks: [p.spot(-84, 10), p.spot(76, -18), p.spot(98, 10)],
     belts: [{ id: 'south-belt', spec: beltThrough(east, p.hole, 9), cost: 500 }],
-    // a runnel along the foot of the west lobe, under the pile: what slips off it is gone
-    currents: [currentToDrain('south-runnel', 'water', p.pt(-83, 0).x, p.pt(0, -21).y, 0, 14)],
+    // a runnel out of the west wall along the foot of its lobe, under the pile: what slips off it is gone
+    currents: [
+      riverDown(
+        'south-runnel',
+        'water',
+        [-51, -25],
+        7.5,
+        [-84, -24, 5.5],
+        [-78.5, -21.5, 6],
+        [-74.5, -21, 6.3],
+        [-67.5, -23.5, 6.7],
+        [-60.5, -23, 7],
+      ),
+    ],
     entry: p.cutting(-48, -2, -24, 1, [-1, 0]),
     exit: p.cutting(18, 12, 21, 25, [0, 1]),
     secrets: [
@@ -455,7 +461,9 @@ const eastGallery = (() => {
       },
     ],
     // a flow of lava across the top way round from the far pile, which pours away into a drain: the bottom way is clear of it
-    currents: [currentToDrain('east-lava', 'lava', p.pt(127, 0).x, p.pt(0, 16).y, 90, 14)],
+    currents: [
+      riverDown('east-lava', 'lava', [83, 40], 7.5, [120, 8, 5.5], [114, 16.5, 6], [100, 21.5, 6.5], [92.5, 32.5, 7]),
+    ],
     entry: p.cutting(-25, -2, -6, 1, [-1, 0]),
     exit: p.cutting(11, 14, 14, 25, [0, 1]),
     secrets: [
@@ -570,8 +578,8 @@ const northVault = (() => {
     },
     cracks: [p.spot(-20, 10), p.spot(90, -14), p.spot(100, 20)],
     belts: [{ id: 'north-belt', spec: beltThrough(south, p.hole, 9), cost: 1000 }],
-    // a fast stream of ice down into the second hole, from the north of its cavern
-    currents: [currentToHole('north-ice', 'ice', far, 80, 34)],
+    // a fast stream of ice down into the second hole, from the north wall of its cavern
+    currents: [riverTo('north-ice', 'ice', far, 7.5, [68, 28, 5.5], [64.5, 20, 6], [67, 4, 6.5], [58.5, -9.5, 7])],
     entry: p.cutting(-27, -2, -6, 1, [-1, 0]),
     exit: p.cutting(37, -2, 52, 1, [1, 0]),
     secrets: [
@@ -704,11 +712,30 @@ const warrens = (() => {
     },
     cracks: [p.spot(-88, -56), p.spot(180, -90), p.spot(196, 8)],
     belts: [{ id: 'warrens-belt', spec: beltThrough(west, hole, 9), cost: 1100 }],
-    // one into the fourth cavern's hole, down from the north-east above its heap, and one into a drain beside the
+    // one the length of the fourth cavern into its hole, up from the south wall, and one into a drain beside the
     // first cavern's heap, on the side away from the tunnel
     currents: [
-      currentToHole('warrens-spring', 'water', farHole, 60, 28),
-      currentToDrain('warrens-sump', 'water', p.pt(-100, 0).x, p.pt(0, -16).y, 270, 15),
+      riverTo(
+        'warrens-spring',
+        'water',
+        farHole,
+        7.5,
+        [80, -12, 5.5],
+        [82.5, -6.5, 5.9],
+        [82.5, 4.5, 6.3],
+        [87.5, 15.5, 6.7],
+        [85.5, 27.5, 7],
+      ),
+      riverDown(
+        'warrens-sump',
+        'water',
+        [-188, 12],
+        7.5,
+        [-152, -12, 5.5],
+        [-156.5, -8, 6],
+        [-169.5, -4, 6.5],
+        [-177, 5.5, 7],
+      ),
     ],
     lampSpacing: 18,
     // its glowing caps want the dark between them
@@ -825,8 +852,11 @@ const westGallery = (() => {
     },
     cracks: [p.spot(60, 8), p.spot(90, 26), p.spot(154, 16)],
     belts: [{ id: 'west-belt', spec: beltThrough(nave, p.hole, 10), cost: 1200 }],
-    // a drain along the north aisle, on the far side from the nave: there is room to push past it, or out by the gaps before it
-    currents: [currentToDrain('west-seep', 'water', p.pt(60, 0).x, p.pt(0, 38).y, 180, 16)],
+    // a seep from under the row of rock into the north aisle and along it to a drain, on the far side from the nave: there
+    // is room to push past it, or out by the gaps before it
+    currents: [
+      riverDown('west-seep', 'water', [-33, 34], 7.5, [0, 16, 5.5], [-4, 19, 6], [-14, 21.5, 6.5], [-21, 29, 7]),
+    ],
     entry: p.cutting(-4, -25, -1, -9, [0, -1]),
     // up out of the north aisle
     exit: p.cutting(18, 12, 21, 26, [0, 1]),
@@ -969,10 +999,20 @@ const deep = (() => {
       { id: 'deep-belt-north', label: 'Conveyor, north-west hall', spec: beltThrough(hall1, h1, 10), cost: 1400 },
       { id: 'deep-belt-south', label: 'Conveyor, south-east hall', spec: beltThrough(hall2, h2, 10), cost: 1600 },
     ],
-    // one into the far hole, which has no belt, from the north, and one into a drain beside the south-west heap
+    // one into the far hole, which has no belt, from the south, and one from the south wall into a drain beside the
+    // south-west heap
     currents: [
-      currentToHole('deep-spring', 'water', h3, 90, 34),
-      currentToDrain('deep-sump', 'water', p.pt(72, 0).x, p.pt(0, -48).y, 105, 16),
+      riverTo('deep-spring', 'water', h3, 7.5, [260, -28, 5.5], [258, -22, 6], [249, -11.5, 6.5], [249, 4.5, 7]),
+      riverDown(
+        'deep-sump',
+        'water',
+        [-126, -23],
+        7.5,
+        [-112, -72, 5.5],
+        [-113, -64, 6],
+        [-121.5, -52.5, 6.5],
+        [-120.5, -36, 7],
+      ),
     ],
     entry: p.cutting(-28, -2, -12, 1, [-1, 0]),
     exit: null,

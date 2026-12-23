@@ -14,6 +14,7 @@
  * that is not here does not compile.
  */
 import { arrival, chamberCentre, exitPoints, type Cave } from './cave';
+import { courseOf, type Sample } from './currents';
 import type { Game } from './game';
 import { SCOOP } from './economy';
 import { rowOf, runLine, type Row } from './ledger';
@@ -124,8 +125,18 @@ export interface Content {
   /** The cave's id and name. */
   id: string;
   name: string;
-  /** The currents, and the drains they end in, which are not holes: nothing banks there. */
-  currents: { id: string; flow: string; from: Point; to: Point; width: number; speed: number; drain: boolean }[];
+  /**
+   * The currents, and the drains they end in, which are not holes: nothing banks there. `line` is the places along each,
+   * about a unit apart, from its head to its end: how far along each is, the way it runs there and how wide it is.
+   */
+  currents: {
+    id: string;
+    flow: string;
+    line: readonly Sample[];
+    length: number;
+    speed: number;
+    drain: boolean;
+  }[];
   drains: (Point & { radius: number })[];
   /** The first hole, which is the only one in a cave with one; and all of them. */
   hole: Point & { radius: number };
@@ -441,9 +452,8 @@ export function createApi(host: DebugHost): PushminerApi {
         currents: cave.currents.map((c) => ({
           id: c.id,
           flow: c.flow,
-          from: { x: c.x0, y: c.y0 },
-          to: { x: c.x1, y: c.y1 },
-          width: c.width,
+          line: courseOf(c).samples,
+          length: courseOf(c).length,
           speed: c.speed,
           drain: !!c.drain,
         })),

@@ -12,13 +12,12 @@
  */
 import { FLOW_CRUST, FLOW_DRIFT, FLOW_RIPPLE, packFlow } from 'artshape-render/game/flow';
 import { MATERIAL_STRIDE, PATTERN_STRIDE, type GameGroup } from 'artshape-render/game/renderer';
-import type { Mesh } from 'artshape-render/mesh/types';
 import { LAMP_HEIGHT, type Cave } from './cave';
 import { FLOW_LOOK, LAVA_LIGHT, RIDE, flowLights } from './currents';
+import { riverOf, springStones, type Ribbon, type River } from './river';
 import { WALL_STRENGTH } from './economy';
 import { HOLE_CORD, HOLE_LAMP_HEIGHT, holeLamps, lampPose } from './lamps';
 import { GROUND, groundPaint, painted } from './ground';
-import { box } from './meshes';
 import { mouthOf } from './mouth';
 import { hide, identity, place, placePart } from './matrix';
 import { FLOOR_TONES, GEM_ALBEDO, ROCK_TONES, WALL_COLOUR, type Rgb } from './palette';
@@ -69,8 +68,6 @@ const SPAN_SIDE = 64;
 /** The renderer's kind of flowing surface for each of the game's. */
 const FLOW_KIND = { ripple: FLOW_RIPPLE, crust: FLOW_CRUST, drift: FLOW_DRIFT } as const;
 /** How thick a current's strip is, and how far its top stands over the level of the floor, which is never higher than nought. */
-const STRIP_THICK = 0.2,
-  STRIP_TOP = 0.08;
 
 /** A stone this big across is a boulder, and is looked at; smaller, it is grit, and there are thousands. */
 const BOULDER = 0.7;
@@ -111,7 +108,7 @@ export class StaticScene {
    * Each current's strip, and a bank's for a stream: meshes of their real size, since a flowing surface is
    * drawn from the mesh's own units and one stretched to fit would have its ripples stretched with it.
    */
-  private readonly strips: { bed: Mesh; bank: Mesh | null }[];
+  private readonly rivers: River[];
   /** Each belt that can be bought, whole, for the same reason: made when it first runs. */
   private readonly conveyors = new Map<number, ReturnType<typeof conveyor>>();
   /** The lights along the currents that give light, the same every time. */
@@ -127,13 +124,7 @@ export class StaticScene {
   } | null = null;
 
   constructor(private readonly cave: Cave) {
-    this.strips = cave.currents.map((c) => {
-      const length = Math.hypot(c.x1 - c.x0, c.y1 - c.y0);
-      return {
-        bed: box(length, c.width, STRIP_THICK),
-        bank: c.flow === 'water' ? box(length, FLOW_LOOK.water.foamWidth, STRIP_THICK) : null,
-      };
-    });
+    this.rivers = cave.currents.map((c) => riverOf(c, pitsOf(cave)));
     this.flowLit = cave.currents.flatMap((c) =>
       flowLights(c).map(([x, y], k): FeatureLight => ({
         x,
@@ -208,7 +199,7 @@ export class StaticScene {
     const { cave } = this,
       look = groundLook(cave.spec),
       pits = pitsOf(cave);
-    const paint = groundPaint(look, pits);
+    const paint = groundPaint(look, pits, cave.currents);
     const [floor, rock] = painted(terrain, paint);
     // the holes and then the drains, as `pitsOf` has them
     const mouths = pits.map((p, k) => mouthOf(p, terrain.rims[k], paint, k >= cave.holes.length));
@@ -222,9 +213,11 @@ export class StaticScene {
       { mesh: rock, matrices: identity(), ...GROUND, surface: SKINS[look.skin.rock] },
       { mesh: join(...mouths.map((m) => m.shaft)), matrices: identity(), ...GROUND, surface: SKINS.rock },
     ];
+    // those that lie about, and those washed out of the rock where a current comes from it
+    const lying = [...terrain.stones, ...cave.currents.flatMap((c) => springStones(c, terrain.samples))];
     const stones = [this.meshes.boulders, this.meshes.grit].flatMap((meshes, small) =>
       meshes.map((mesh, shape): GameGroup => {
-        const mine = terrain.stones.filter((st) => st.shape === shape && st.size[0] < BOULDER === (small === 1));
+        const mine = lying.filter((st) => st.shape === shape && st.size[0] < BOULDER === (small === 1));
         const [m, mat] = pool(mine.length);
         mine.forEach((st, i) => {
           placePart(m, i, st.x, st.y, st.z, st.yaw, 0, 0, 0, 0, st.tilt, st.size[0], st.size[1], st.size[2]);
@@ -435,57 +428,33 @@ export class StaticScene {
   }
 
   /**
-   * Each current, as what flows: a strip its own size laid along it, level with the floor, drawn as the
-   * renderer's flowing surface, whose pattern runs along the strip's own length at the pace of what the
-   * current carries. A stream has foam along each bank, a narrow strip of its own, so its edge shows where no
-   * light falls on the water. Drawn for as long as the cave stands, since a current is never switched off.
+   * Each current, as what flows: its bed, laid along its line (`river.ts`) and drawn as the renderer's flowing surface,
+   * whose pattern runs down that line at the pace of what the current carries. A stream has foam along its banks, so its
+   * edge shows where no light falls on the water. Drawn for as long as the cave stands, since a current is never switched off.
    */
   private currents(): GameGroup[] {
-    const out: GameGroup[] = [];
-    this.cave.currents.forEach((c, k) => {
-      const { bed, bank } = this.strips[k];
-      const yaw = Math.atan2(c.y1 - c.y0, c.x1 - c.x0);
-      const cx = (c.x0 + c.x1) / 2,
-        cy = (c.y0 + c.y1) / 2;
+    return this.cave.currents.flatMap((c, k) => {
+      const { bed, foam } = this.rivers[k];
       const look = FLOW_LOOK[c.flow];
-      const speed = c.speed * RIDE;
-      const laid = (across: number, lift: number) => {
-        const m = new Float32Array(16);
-        // across is to the left of the flow; the strip is turned to lie along it and is not scaled
-        const x = cx - Math.sin(yaw) * across,
-          y = cy + Math.cos(yaw) * across;
-        placePart(m, 0, x, y, STRIP_TOP - STRIP_THICK + lift, yaw, 0, 0, 0, 0, 0, 1, 1, 1);
-        return m;
-      };
-      const flowing = (scale: number, second: Rgb) =>
-        packFlow(new Float32Array(PATTERN_STRIDE), 0, {
+      const flowing = (ribbon: Ribbon, scale: number, albedo: Rgb, roughness: number): GameGroup => ({
+        mesh: ribbon.mesh,
+        course: ribbon.course,
+        matrices: identity(),
+        patterns: packFlow(new Float32Array(PATTERN_STRIDE), 0, {
           kind: FLOW_KIND[look.kind],
           scale,
-          speed,
+          speed: c.speed * RIDE,
           glow: look.glow,
-          second,
-        });
-      out.push({
-        mesh: bed,
-        matrices: laid(0, 0),
-        patterns: flowing(look.scale, [...look.second]),
-        albedo: [...look.albedo],
-        roughness: look.roughness,
+          second: [...look.second],
+        }),
+        albedo,
+        roughness,
       });
-      if (bank && c.flow === 'water') {
-        const water = FLOW_LOOK.water;
-        // foam with the water showing through it at the ripples' crests, a hair above the stream so the two do not fight
-        for (const side of [-1, 1])
-          out.push({
-            mesh: bank,
-            matrices: laid((side * c.width) / 2, 0.01),
-            patterns: flowing(water.foamScale, [...water.second]),
-            albedo: [...water.foam],
-            roughness: 0.6,
-          });
-      }
+      const out = [flowing(bed, look.scale, [...look.albedo], look.roughness)];
+      // foam with the water showing through it at the ripples' crests
+      if (foam) out.push(flowing(foam, FLOW_LOOK.water.foamScale, [...FLOW_LOOK.water.foam], 0.6));
+      return out;
     });
-    return out;
   }
 }
 

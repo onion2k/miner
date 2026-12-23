@@ -12,7 +12,8 @@
 import type { GameGroup } from 'artshape-render/game/renderer';
 import type { Mesh } from 'artshape-render/mesh/types';
 import { SURFACE_VERTEX } from 'artshape-render/mesh/types';
-import type { HoleSpec } from './cave';
+import type { CurrentSpec, Flow, HoleSpec } from './cave';
+import { courseOf, offCourse } from './currents';
 import { SKINS, type SkinName } from './materials';
 import { fbm, noise, smoothstep } from './noise';
 import type { Samples, Terrain } from './terrain';
@@ -44,6 +45,17 @@ const FLOOR_LIGHT = 0.62,
 const DARKEST = 0.045;
 /** How far out from a hole's edge its broken rock shows through the floor. */
 const BROKEN = 3.2;
+
+/**
+ * What a current does to the floor beside it, and how far out: water wets it, lava scorches it and ice frosts it. Each is
+ * a shade the floor is taken toward, by how much at the bank, and what its colour is multiplied by there besides.
+ */
+const BESIDE: Record<Flow, { to: Tone; share: number; light: number }> = {
+  water: { to: [0.02, 0.022, 0.02, 0.28], share: 0.4, light: 0.45 },
+  lava: { to: [0.012, 0.009, 0.008, 0.95], share: 0.75, light: 0.45 },
+  ice: { to: [0.62, 0.72, 0.8, 0.45], share: 0.5, light: 1.1 },
+};
+const BESIDE_REACH = 2.8;
 
 /** How a mark on the floor is drawn, all of a cave's alike. */
 export type Pressed = Required<Pick<GameGroup, 'albedo' | 'roughness' | 'surface'>>;
@@ -83,9 +95,43 @@ function seen(floors: Tone[]): Tone[] {
   return [...lifted, to(foot, (mean(foot) * all(lifted)) / all(open))];
 }
 
-export function groundPaint(look: GroundLook, pits: readonly HoleSpec[]): GroundPaint {
+export function groundPaint(
+  look: GroundLook,
+  pits: readonly HoleSpec[],
+  currents: readonly CurrentSpec[] = [],
+): GroundPaint {
+  // each current with the box it and its banks are in, since most of a floor is nowhere near one
+  const rivers = currents.map((c) => {
+    const { samples } = courseOf(c);
+    const reach = Math.max(...samples.map((s) => s.width)) / 2 + BESIDE_REACH + 1;
+    const xs = samples.map((s) => s.x),
+      ys = samples.map((s) => s.y);
+    return {
+      c,
+      x0: Math.min(...xs) - reach,
+      x1: Math.max(...xs) + reach,
+      y0: Math.min(...ys) - reach,
+      y1: Math.max(...ys) + reach,
+    };
+  });
   const floors = seen(look.floor.map((t) => weathered(t, FLOOR_LIGHT))),
     rocks = look.rock.map((t) => weathered(t, ROCK_LIGHT));
+  /** A shade as a current near it leaves it: wet, or scorched, or white with frost, out to a ragged edge. */
+  const beside = (x: number, y: number, shade: Tone): Tone => {
+    let c = shade;
+    for (const r of rivers) {
+      if (x < r.x0 || x > r.x1 || y < r.y0 || y > r.y1) continue;
+      const off = offCourse(r.c, x, y);
+      const out = off.away - off.width / 2 + (noise(x * 0.8, y * 0.8, 421) - 0.5) * 1.6;
+      const by = 1 - smoothstep(0.3, BESIDE_REACH, out);
+      if (by <= 0) continue;
+      const { to, share, light } = BESIDE[r.c.flow];
+      const lit = 1 + (light - 1) * by;
+      const t = mix(c, to, share * by);
+      c = [t[0] * lit, t[1] * lit, t[2] * lit, t[3]];
+    }
+    return c;
+  };
   const floor = (x: number, y: number, edge: number): Tone => {
     // the open floor's three shades, each run into the next, a stretch of the cave at a time
     const at = noise(x * 0.09, y * 0.09, 29) * 2;
@@ -102,6 +148,7 @@ export function groundPaint(look: GroundLook, pits: readonly HoleSpec[]): Ground
       mottle = 0.9 + noise(x * 1.7, y * 1.7, 313) * 0.2;
     const k = patch * mottle * (0.84 + packed * 0.36) * (1 - damp * 0.4);
     c = [c[0] * k, c[1] * k, c[2] * k, c[3] * (1 - damp * 0.42)];
+    c = beside(x, y, c);
     // round a hole the floor is broken through to the rock it stands on
     for (const p of pits) {
       const out = Math.hypot(x - p.x, y - p.y) - p.radius;
@@ -132,7 +179,7 @@ export function groundPaint(look: GroundLook, pits: readonly HoleSpec[]): Ground
       level * (0.12 + noise(x * 0.4, y * 0.4, 341) * 0.34),
       1 - smoothstep(0, 0.35 + noise(x * 0.6, y * 0.6, 347) * 0.9, depth),
     );
-    return mix([c[0] * k, c[1] * k, c[2] * k, c[3]], dust, lies);
+    return mix(beside(x, y, [c[0] * k, c[1] * k, c[2] * k, c[3]]), dust, lies);
   };
   return { floor, rock };
 }

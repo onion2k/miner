@@ -8,7 +8,7 @@
  * Map space is the page's: x to the right, y down, the dozer at (0, 0), in world units, so that a mark at
  * (0, -30) is thirty units straight ahead on the screen.
  */
-import { drainOf } from './currents';
+import { courseOf, drainOf } from './currents';
 import { BRICK, EXIT, TILE, exitPoints, nearestHole, type BeltSpec, type Cave, type Flow } from './cave';
 import { KIND_VALUE } from './physics';
 
@@ -73,7 +73,7 @@ export interface MinimapView {
   specks: Mark[];
   belts: { x0: number; y0: number; x1: number; y1: number }[];
   /** The currents of the cave, always running: each in what it is made of, drawn apart from a belt, which is bought. */
-  currents: { x0: number; y0: number; x1: number; y1: number; flow: Flow }[];
+  currents: { line: Mark[]; flow: Flow }[];
   /** The drains in the window, which take what they are given and pay nothing: drawn apart from a hole. */
   drains: (Mark & { radius: number; flow: Flow })[];
   /**
@@ -148,11 +148,7 @@ export function minimapView(input: MinimapInput): MinimapView {
       return { x0: p.x, y0: p.y, x1: q.x, y1: q.y };
     }),
     // a tile along the image's x is a tile along the floor's x, and likewise y: put through the same turn
-    currents: cave.currents.map((c) => {
-      const p = at(c.x0, c.y0),
-        q = at(c.x1, c.y1);
-      return { x0: p.x, y0: p.y, x1: q.x, y1: q.y, flow: c.flow };
-    }),
+    currents: cave.currents.map((c) => ({ line: courseOf(c).samples.map((s) => at(s.x, s.y)), flow: c.flow })),
     drains,
     floor: [fy * TILE, -fx * TILE, -fx * TILE, -fy * TILE, corner.x, corner.y],
   };

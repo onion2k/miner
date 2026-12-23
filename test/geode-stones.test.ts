@@ -6,8 +6,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { BLAST_RADIUS, Barrels } from '../src/barrels';
-import { OPEN, ROCK, TILE, buildCave, nearCutting, type CaveSpec, type GemKind } from '../src/cave';
+import { OPEN, ROCK, TILE, buildCave, nearCutting, type CaveSpec, type CurrentSpec, type GemKind } from '../src/cave';
 import { pileReach } from '../src/pile';
+import { offBank } from './current-geometry';
 import { CRACK_RADIUS, cracked, scatter } from '../src/geode-stones';
 import { CLEAR_SHARE, Economy, caveStock, memoryStore, sourcesOf } from '../src/economy';
 import { Game, type GameEvents } from '../src/game';
@@ -363,12 +364,7 @@ describe('what is in the cave when it is built (criterion 7)', () => {
       for (const g of cave.geodes) {
         for (const c of cave.currents) {
           currents++;
-          // how far the geode is from the current's middle line, between its two ends
-          const dx = c.x1 - c.x0,
-            dy = c.y1 - c.y0;
-          const k = Math.max(0, Math.min(1, ((g.x - c.x0) * dx + (g.y - c.y0) * dy) / (dx * dx + dy * dy)));
-          const d = Math.hypot(g.x - (c.x0 + dx * k), g.y - (c.y0 + dy * k));
-          expect(d, `${spec.id}: a geode at ${g.x},${g.y} in ${c.id}`).toBeGreaterThan(c.width / 2 + R);
+          expect(offBank(c, g.x, g.y), `${spec.id}: a geode at ${g.x},${g.y} in ${c.id}`).toBeGreaterThan(R);
         }
         for (const d of cave.drains)
           expect(Math.hypot(g.x - d.x, g.y - d.y), `${spec.id}: a geode over a drain`).toBeGreaterThan(d.radius + R);
@@ -385,24 +381,26 @@ describe('what is in the cave when it is built (criterion 7)', () => {
       const current = {
         id: 'test',
         flow: 'water' as const,
-        x0: g.x - 30,
-        y0: g.y,
-        x1: g.x + 30,
-        y1: g.y,
-        width: 6,
+        course: [
+          [g.x - 30, g.y, 6],
+          [g.x + 30, g.y, 6],
+        ],
         speed: 4,
-      };
+      } satisfies CurrentSpec;
       const cave = buildCave({ ...spec, currents: [current] });
       expect(cave.geodes, `${spec.id}: still all placed`).toHaveLength(spec.geodes!.count);
       for (const o of cave.geodes) {
-        const k = Math.max(0, Math.min(1, (o.x - current.x0) / (current.x1 - current.x0)));
-        const d = Math.hypot(o.x - (current.x0 + (current.x1 - current.x0) * k), o.y - current.y0);
-        expect(d, `${spec.id}: a geode at ${o.x},${o.y} in the current`).toBeGreaterThan(current.width / 2 + R);
+        expect(offBank(current, o.x, o.y), `${spec.id}: a geode at ${o.x},${o.y} in the current`).toBeGreaterThan(R);
       }
       // and one that ends in a drain keeps clear of the drain, too
-      const drain = { ...current, id: 'drain', y0: g.y + 1, y1: g.y + 1, drain: { radius: 5, depth: 3 } };
+      const drain: CurrentSpec = {
+        ...current,
+        id: 'drain',
+        course: current.course.map(([x, y, width]) => [x, y + 1, width] as const),
+        drain: { radius: 5, depth: 3 },
+      };
       for (const o of buildCave({ ...spec, currents: [drain] }).geodes)
-        expect(Math.hypot(o.x - drain.x1, o.y - drain.y1)).toBeGreaterThan(drain.drain.radius + R);
+        expect(Math.hypot(o.x - (g.x + 30), o.y - (g.y + 1))).toBeGreaterThan(5 + R);
     }
   });
 

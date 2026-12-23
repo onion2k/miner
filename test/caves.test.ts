@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildCave, gridOf, nearestHole, tileCentre, OPEN, ROCK, TILE, type CaveSpec, type Cutting } from '../src/cave';
 import { RUN } from '../src/caves';
+import { currentBelts } from '../src/currents';
 import { Economy, memoryStore } from '../src/economy';
 import { Game } from '../src/game';
 import { HOLE_LAMP_HEIGHT, holeLamps } from '../src/lamps';
@@ -256,8 +257,10 @@ describe('several holes and belts in a cave', () => {
         { banked: (kind) => kind === BAR && bars.push(bars.length) },
       );
       expect(game.running(), 'both belts run').toEqual([0, 1]);
-      // and the cave's own current, which runs from the start, is the physics' belt too
-      expect(game.world.belts, 'both are the physics’ belts').toHaveLength(2 + game.cave.currents.length);
+      // and the cave's own current, which runs from the start, is a row of the physics' belts too
+      expect(game.world.belts, 'all are the physics’ belts').toHaveLength(
+        2 + game.cave.currents.flatMap(currentBelts).length,
+      );
       const carried = east.spec.belts.map(({ spec: s }, k) => {
         const x = s.x0 + (s.x1 - s.x0) * 0.6,
           y = s.y0 + (s.y1 - s.y0) * 0.6;

@@ -26,6 +26,16 @@
 import { TILE, type Grid, type HoleSpec } from './cave';
 import type { Belt } from './physics';
 
+/**
+ * A belt as the nav is told of it. A current that bends is a row of belts, each joined to the next, and what is asked of
+ * it is asked of the whole: `before` is how much of the ride comes before this one and `beyond` how much is still to come
+ * after it, and nought, or left out, is an end that nothing is joined to.
+ */
+export interface Strip extends Belt {
+  before?: number;
+  beyond?: number;
+}
+
 /** What crossing a tile costs over the open floor: beside the rock, and one further off. */
 const BESIDE_ROCK = 3,
   NEAR_ROCK = 0.6;
@@ -65,9 +75,9 @@ export class Nav {
   readonly toDrop: Float32Array;
   /** The same for a load that is for one hole only, by the hole's place in the list: that hole, or a running belt. One hole has only `toDrop`. */
   readonly toDropEach: Float32Array[];
-  private belts: Belt[] = [];
+  private belts: Strip[] = [];
   /** The currents that end in a drain: never a place to leave a load, and nothing is to be pushed onto them. */
-  private drains: Belt[] = [];
+  private drains: Strip[] = [];
   /**
    * How far each tile is from a running belt alone, handover and ride counted, as last laid. The drop fields
    * are the nearer of this and the hole's own field, so a belt bought or sold is one pass and not one for each hole.
@@ -153,14 +163,14 @@ export class Nav {
    * The belts running now, which are somewhere to leave a load: those bought, in a room not sealed, and the
    * currents that run to a hole. `drains` are the currents that end in a drain, which are not.
    */
-  setBelts(belts: Belt[], drains: Belt[] = []) {
+  setBelts(belts: Strip[], drains: Strip[] = []) {
     this.belts = belts;
     this.drains = drains;
     this.fillDrop();
   }
 
   /** Whether a point is on a current that ends in a drain, within `margin` of its edges. */
-  onDrain(x: number, y: number, margin = 0): Belt | null {
+  onDrain(x: number, y: number, margin = 0): Strip | null {
     return stripAt(this.drains, x, y, margin);
   }
 
@@ -180,7 +190,7 @@ export class Nav {
   }
 
   /** Whether a point is on a running belt, within `margin` of its edges. */
-  onBelt(x: number, y: number, margin = 0): Belt | null {
+  onBelt(x: number, y: number, margin = 0): Strip | null {
     return stripAt(this.belts, x, y, margin);
   }
 
@@ -214,10 +224,10 @@ export class Nav {
           y = grid.originY + (((t / cols) | 0) + 0.5) * TILE;
         const b = this.onBelt(x, y);
         if (!b) continue;
-        // how far it has to ride, from here to the belt's end
+        // how far it has to ride, from here to the end of the belt and of whatever it is joined on to
         const along = (x - b.cx) * b.dx + (y - b.cy) * b.dy;
         beltTiles.push(t);
-        beltValues.push(BELT_HANDOVER + ((b.half - along) / TILE) * BELT_RIDE);
+        beltValues.push(BELT_HANDOVER + ((b.half - along + (b.beyond ?? 0)) / TILE) * BELT_RIDE);
       }
     }
     if (beltTiles.length) this.fill(this.toBelt, beltTiles, false, beltValues);
@@ -427,14 +437,20 @@ export class Nav {
   }
 }
 
-/** The first of `strips` a point is on, within `margin` of its edges. */
-function stripAt(strips: readonly Belt[], x: number, y: number, margin: number): Belt | null {
+/**
+ * The first of `strips` a point is on, within `margin` of its edges. The edges are the whole belt's: where one is joined to
+ * the next there is no edge to keep off, or a margin inside a row of short ones would find a gap at every joint.
+ */
+function stripAt(strips: readonly Strip[], x: number, y: number, margin: number): Strip | null {
   for (const b of strips) {
     const dx = x - b.cx,
       dy = y - b.cy;
     const along = dx * b.dx + dy * b.dy,
       across = -dx * b.dy + dy * b.dx;
-    if (Math.abs(along) <= b.half + margin && Math.abs(across) <= b.width / 2 + margin) return b;
+    if (Math.abs(across) > b.width / 2 + margin) continue;
+    const ahead = b.beyond ? Math.max(0, margin) : margin,
+      behind = b.before ? Math.max(0, margin) : margin;
+    if (along <= b.half + ahead && along >= -b.half - behind) return b;
   }
   return null;
 }

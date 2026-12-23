@@ -5,7 +5,8 @@
  */
 import { expect } from 'vitest';
 import type { CurrentSpec } from '../src/cave';
-import { flowOf } from '../src/currents';
+import { courseOf, onCourse } from '../src/currents';
+import { risesAt } from './current-geometry';
 import { CLEAR_SHARE, Economy, caveStock, memoryStore } from '../src/economy';
 import { Game, type GameEvents } from '../src/game';
 import { checkInvariants } from '../src/invariants';
@@ -38,10 +39,13 @@ export function told() {
   return { events, named: (name: string) => log.filter((e) => e.name === name) };
 }
 
-/** A point `along` from a current's head, on its centre line, and `across` to the left of it. */
+/**
+ * A point on a current's line, `along` from where it is clear of the rock it rises from, since nothing can be put down in
+ * rock, and `across` to the left of it.
+ */
 export function onIt(c: CurrentSpec, along: number, across = 0): [number, number] {
-  const [ux, uy] = flowOf(c);
-  return [c.x0 + ux * along - uy * across, c.y0 + uy * along + ux * across];
+  const home = ALL.find((a) => a.c.id === c.id);
+  return onCourse(c, along + (home ? risesAt(caveOf(home.id), home.c) : 0), across);
 }
 
 /** Steps until `done` or `frames` have gone; how many it took. */
@@ -152,7 +156,8 @@ export function opensOnTheLastCoin(id: string) {
 export function dozerStays(id: string, c: CurrentSpec) {
   withSeed(41, () => {
     const game = gameIn(id);
-    const [x, y] = onIt(c, 6);
+    // half way down it, where there is room for the machine
+    const [x, y] = onCourse(c, courseOf(c).length / 2);
     Object.assign(game.dozer, { x, y, speed: 0, yawRate: 0 });
     for (let f = 0; f < 120; f++) game.step(DT, still);
     expect([game.dozer.x, game.dozer.y], c.id).toEqual([x, y]);

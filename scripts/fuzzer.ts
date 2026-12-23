@@ -19,6 +19,7 @@
 import { Autopilot } from '../src/autopilot';
 import { buildCave, tileCentre } from '../src/cave';
 import { RUN } from '../src/caves';
+import { courseOf, offCourse, onCourse } from '../src/currents';
 import { Economy, memoryStore } from '../src/economy';
 import { Game, type GameEvents } from '../src/game';
 import { checkInvariants } from '../src/invariants';
@@ -279,12 +280,11 @@ export function fuzz(seed: number, frames: number): FuzzResult {
           const slots = [...Array(world.count).keys()].filter((i) => world.alive[i] && !world.carried[i]);
           const i = pick(slots);
           if (i === undefined) return;
-          const len = Math.hypot(c.x1 - c.x0, c.y1 - c.y0);
-          const along = between(1, len * 0.5),
-            across = between(-c.width * 0.4, c.width * 0.4);
+          const along = between(1, courseOf(c).length * 0.5),
+            across = between(-0.4, 0.4);
           pluck(i);
-          world.x[i] = c.x0 + ((c.x1 - c.x0) / len) * along - ((c.y1 - c.y0) / len) * across;
-          world.y[i] = c.y0 + ((c.y1 - c.y0) / len) * along + ((c.x1 - c.x0) / len) * across;
+          const { width } = offCourse(c, ...onCourse(c, along));
+          [world.x[i], world.y[i]] = onCourse(c, along, across * width);
           world.z[i] = 1.2;
           world.vx[i] = world.vy[i] = world.vz[i] = 0;
           world.wake(i);

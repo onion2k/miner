@@ -10,8 +10,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { Autopilot } from '../src/autopilot';
-import { TILE, buildCave, nearestHole, tileCentre, type Cave, type CurrentSpec } from '../src/cave';
-import { FLOW_LOOK, RIDE, currentBelt, drainOf, flowOf } from '../src/currents';
+import { OPEN, TILE, buildCave, nearestHole, tileCentre, type Cave, type CurrentSpec } from '../src/cave';
+import { FLOW_LOOK, RIDE, courseOf, currentBelts, drainOf, offCourse } from '../src/currents';
 import { PROP_LOOKS } from '../src/dressing';
 import { Economy, memoryStore } from '../src/economy';
 import { Game } from '../src/game';
@@ -41,7 +41,11 @@ import {
   told,
   until,
 } from './current-helpers';
-import { routeProblems, toSegment } from './current-geometry';
+import { offBank, routeProblems } from './current-geometry';
+import { riverOf } from '../src/river';
+
+/** Where a current ends, and the way it runs there. */
+const endOf = (c: CurrentSpec) => courseOf(c).samples.at(-1)!;
 
 /** What each cave's currents are, by flow and by where they end: the plan's table, as the routes were laid. */
 const TABLE: Record<string, { flow: string; ends: 'hole' | 'drain' }[]> = {
@@ -80,8 +84,10 @@ describe('the currents of the run', () => {
   it('are about the width of a belt and run at about its pace, the ice faster', () => {
     const widest = Math.max(...RUN.flatMap((spec) => spec.belts.map((b) => b.spec.width)));
     for (const { c } of ALL) {
-      expect(c.width).toBeGreaterThanOrEqual(5);
-      expect(c.width).toBeLessThanOrEqual(widest);
+      for (const { width } of courseOf(c).samples) {
+        expect(width).toBeGreaterThanOrEqual(5);
+        expect(width).toBeLessThanOrEqual(widest);
+      }
       if (c.flow !== 'ice') expect(c.speed).toBeLessThanOrEqual(10);
     }
     const ice = ALL.find(({ c }) => c.flow === 'ice')!.c;
@@ -94,10 +100,10 @@ describe('the currents of the run', () => {
       expect(cave.currents, spec.id).toEqual(spec.currents ?? []);
       expect(cave.drains, spec.id).toEqual((spec.currents ?? []).flatMap((c) => drainOf(c) ?? []));
       for (const c of spec.currents ?? []) {
-        const belt = currentBelt(c);
-        expect(belt.half * 2).toBeCloseTo(Math.hypot(c.x1 - c.x0, c.y1 - c.y0));
-        expect(belt.width).toBe(c.width);
-        expect(belt.speed).toBe(c.speed);
+        const belts = currentBelts(c);
+        const long = belts.reduce((n, b) => n + b.half * 2, 0);
+        expect(long, `${c.id}: end to end`).toBeGreaterThan(courseOf(c).length * 0.99);
+        expect(new Set(belts.map((b) => b.speed))).toEqual(new Set([c.speed]));
       }
     }
   });
@@ -105,9 +111,10 @@ describe('the currents of the run', () => {
   it('put every drain just past the end of its current, a rim’s gap off, and never among the holes', () => {
     for (const { id, c } of TO_DRAIN) {
       const cave = caveOf(id);
-      const drain = cave.drains.find((d) => Math.hypot(d.x - c.x1, d.y - c.y1) < c.drain!.radius + 4);
+      const end = endOf(c);
+      const drain = cave.drains.find((d) => Math.hypot(d.x - end.x, d.y - end.y) < c.drain!.radius + 4);
       expect(drain, `${c.id} has its drain`).toBeDefined();
-      expect(Math.hypot(drain!.x - c.x1, drain!.y - c.y1)).toBeCloseTo(c.drain!.radius + 2, 5);
+      expect(Math.hypot(drain!.x - end.x, drain!.y - end.y)).toBeCloseTo(c.drain!.radius + 2, 5);
       expect(cave.holes, `${c.id}: a drain is never a hole`).not.toContain(drain);
     }
   });
@@ -130,15 +137,15 @@ describe('the currents of the run', () => {
   it('run on to a hole, ending a rim’s gap short of it and aimed at it, as a belt does', () => {
     for (const { id, c } of TO_HOLE) {
       const cave = caveOf(id);
-      const hole = nearestHole(cave.holes, c.x1, c.y1);
-      const gap = Math.hypot(hole.x - c.x1, hole.y - c.y1) - hole.radius;
+      const { x, y, ux, uy } = endOf(c);
+      const hole = nearestHole(cave.holes, x, y);
+      const gap = Math.hypot(hole.x - x, hole.y - y) - hole.radius;
       expect(gap, `${c.id} ends ${gap.toFixed(1)} from the rim`).toBeGreaterThanOrEqual(1);
       expect(gap).toBeLessThanOrEqual(4.5);
-      const [ux, uy] = flowOf(c);
-      expect(Math.abs(-(hole.x - c.x1) * uy + (hole.y - c.y1) * ux), `${c.id} is aimed at its hole`).toBeLessThan(
+      expect(Math.abs(-(hole.x - x) * uy + (hole.y - y) * ux), `${c.id} is aimed at its hole`).toBeLessThan(
         hole.radius * 0.6,
       );
-      expect((hole.x - c.x1) * ux + (hole.y - c.y1) * uy).toBeGreaterThan(0);
+      expect((hole.x - x) * ux + (hole.y - y) * uy).toBeGreaterThan(0);
     }
   });
 
@@ -205,9 +212,7 @@ describe('criterion 4: every current lies on floor, clear of everything that sta
       // and from the other currents' drains
       for (const d of cave.drains) {
         if (drain && d.x === drain.x && d.y === drain.y) continue;
-        expect(toSegment(d.x, d.y, [c.x0, c.y0, c.x1, c.y1]).d, `${c.id} by another drain`).toBeGreaterThan(
-          d.radius + c.width / 2 + 2,
-        );
+        expect(offBank(c, d.x, d.y), `${c.id} by another drain`).toBeGreaterThan(d.radius + 2);
       }
     });
   });
@@ -217,11 +222,10 @@ describe('criterion 4: every current lies on floor, clear of everything that sta
     const lay = (x0: number, y0: number, x1: number, y1: number): CurrentSpec => ({
       id: 'laid',
       flow: 'water',
-      x0,
-      y0,
-      x1,
-      y1,
-      width: 7,
+      course: [
+        [x0, y0, 7],
+        [x1, y1, 7],
+      ],
       speed: 9,
     });
     const barrel = cave.barrels[0],
@@ -233,6 +237,62 @@ describe('criterion 4: every current lies on floor, clear of everything that sta
     expect(routeProblems(cave, lay(cave.grid.originX - 20, 0, cave.grid.originX - 5, 0), null).join()).toContain(
       'not on floor',
     );
+  });
+});
+
+/** Every river, and where it has always ended: the middle of the hole or the drain it goes down. */
+const WINDS: Record<string, [number, number]> = {
+  'hollow-brook': [0, 0],
+  'south-runnel': [-51, -25],
+  'east-lava': [83, 40],
+  'north-ice': [56, -24],
+  'warrens-spring': [88, 40],
+  'warrens-sump': [-188, 12],
+  'west-seep': [-33, 34],
+  'deep-spring': [240, 20],
+  'deep-sump': [-126, -23],
+};
+
+describe('a river winds, as rivers do', () => {
+  const all = RUN.flatMap((spec) => (spec.currents ?? []).map((c) => ({ cave: caveOf(spec.id), c })));
+  const winding = all.map(({ cave, c }) => [c.id, cave, c] as const);
+
+  it('and every one of the run is held to it here', () => {
+    expect(winding.map(([id]) => id).sort()).toEqual(Object.keys(WINDS).sort());
+  });
+
+  it.each(winding)('%s turns, and never tighter than it is wide', (_id, _cave, c) => {
+    const { samples } = courseOf(c);
+    const turns = samples.slice(1).map((s, k) => {
+      const p = samples[k];
+      return { by: Math.atan2(p.ux * s.uy - p.uy * s.ux, p.ux * s.ux + p.uy * s.uy), over: s.along - p.along, s };
+    });
+    const whole = turns.reduce((n, t) => n + Math.abs(t.by), 0);
+    expect((whole * 180) / Math.PI, 'degrees turned in all').toBeGreaterThan(60);
+    // over the length of a coin or two, since the line is a row of short straight bits
+    for (let k = 0; k + 3 < turns.length; k++) {
+      const some = turns.slice(k, k + 4);
+      const by = Math.abs(some.reduce((n, t) => n + t.by, 0)),
+        over = some.reduce((n, t) => n + t.over, 0);
+      const { width, x, y } = some[1].s;
+      if (by > 0.02) expect(over / by / width, `the bend at ${x.toFixed(0)},${y.toFixed(0)}`).toBeGreaterThan(1.1);
+    }
+  });
+
+  it.each(winding)('%s starts in the rock and ends where it always has', (id, cave, c) => {
+    const { samples } = courseOf(c);
+    const { cols, originX, originY } = cave.grid;
+    const [head] = samples,
+      end = samples.at(-1)!;
+    const tile = cave.cells[Math.floor((head.y - originY) / 4) * cols + Math.floor((head.x - originX) / 4)];
+    expect(tile, 'the tile it starts in').not.toBe(OPEN);
+    const [x, y] = WINDS[id];
+    const pit = [...cave.holes, ...cave.drains].find((p) => Math.hypot(p.x - x, p.y - y) < 0.01);
+    expect(pit, `a pit at ${x},${y}`).toBeDefined();
+    // and runs at the middle of it, or what it carries goes in by one side
+    const off = (x - end.x) * -end.uy + (y - end.y) * end.ux;
+    expect(Math.abs(off)).toBeLessThan(0.2);
+    expect(Math.hypot(x - end.x, y - end.y)).toBeLessThan(pit!.radius + 3);
   });
 });
 
@@ -278,8 +338,7 @@ describe('criterion 5: the way from each heap to its hole never crosses a curren
 
   /** The tiles a current to a drain, and its pit, take: a margin of three units on either side of it. */
   const takenBy = (drainers: readonly CurrentSpec[], cave: Cave) => (x: number, y: number) =>
-    drainers.some((c) => toSegment(x, y, [c.x0, c.y0, c.x1, c.y1]).d < c.width / 2 + 3) ||
-    cave.drains.some((d) => Math.hypot(x - d.x, y - d.y) < d.radius + 3);
+    drainers.some((c) => offBank(c, x, y) < 3) || cave.drains.some((d) => Math.hypot(x - d.x, y - d.y) < d.radius + 3);
 
   it.each([...new Set(TO_DRAIN.map(({ id }) => id))])(
     'keeps every heap of %s as near its hole as it was, with the drains put in the way',
@@ -310,11 +369,10 @@ describe('criterion 5: the way from each heap to its hole never crosses a curren
     const across: CurrentSpec = {
       id: 'across',
       flow: 'water',
-      x0: (heap.x + hole.x) / 2,
-      y0: hole.y - 80,
-      x1: (heap.x + hole.x) / 2,
-      y1: hole.y + 80,
-      width: 7,
+      course: [
+        [(heap.x + hole.x) / 2, hole.y - 80, 7],
+        [(heap.x + hole.x) / 2, hole.y + 80, 7],
+      ],
       speed: 9,
       drain: { radius: 3.5, depth: 10 },
     };
@@ -448,15 +506,13 @@ describe('edge cases', () => {
       );
       until(game, 60 * 60, () => game.economy.save.drained >= n);
       const { world } = game;
-      const [ux, uy] = flowOf(c);
       const left = slots.filter((i) => world.alive[i]);
       // a pile this thick throws a few off the side of a strip seven wide, and a few off the corners of its end
       // come to rest beside the drain: they lie where they land, and none is left on the running strip
-      const length = Math.hypot(c.x1 - c.x0, c.y1 - c.y0);
+      const { length } = courseOf(c);
       for (const i of left) {
-        const along = (world.x[i] - c.x0) * ux + (world.y[i] - c.y0) * uy;
-        const across = Math.abs(-(world.x[i] - c.x0) * uy + (world.y[i] - c.y0) * ux);
-        expect(across > c.width / 2 || along > length, `slot ${i} still on the current`).toBe(true);
+        const off = offCourse(c, world.x[i], world.y[i]);
+        expect(off.away > off.width / 2 || off.along >= length, `slot ${i} still on the current`).toBe(true);
         expect(world.asleep[i], `slot ${i} at rest`).toBeTruthy();
       }
       expect(game.economy.save.drained + left.length).toBe(n);
@@ -498,14 +554,13 @@ describe('the pace of what a current carries', () => {
         const game = gameIn(id);
         const slot = aCoin(game);
         put(game, slot, ...onIt(c, 1));
-        const [ux, uy] = flowOf(c);
-        const length = Math.hypot(c.x1 - c.x0, c.y1 - c.y0);
-        const along = () => (game.world.x[slot] - c.x0) * ux + (game.world.y[slot] - c.y0) * uy;
-        // let it fall and take up the current's pace, then time it over a stretch of the middle
-        until(game, 60 * 10, () => along() > length * 0.4);
+        const { length } = courseOf(c);
+        const along = () => offCourse(c, game.world.x[slot], game.world.y[slot]).along;
+        // let it fall and take up the current's pace, then time it over the middle of the river, bends and all: over less of
+        // it a coin on the inside of a bend is ahead of the line and one on the outside behind it
+        until(game, 60 * 10, () => along() > length * 0.3);
         const from = along(),
-          frames = 20;
-        for (let f = 0; f < frames; f++) game.step(DT, still);
+          frames = until(game, 60 * 10, () => along() > length * 0.8);
         expect(along(), 'still on the strip').toBeLessThan(length);
         const pace = (along() - from) / (frames * DT);
         expect(pace / c.speed, `a coin rides at ${pace.toFixed(2)} on a current of ${c.speed}`).toBeGreaterThan(
@@ -540,8 +595,9 @@ describe('the map', () => {
   it('shows the currents of the cave in what they are made of, and the drains in the window apart from the holes', () => {
     for (const spec of WITH_CURRENTS) {
       const cave = caveOf(spec.id);
-      const mid = spec.currents![0];
-      const v = view(cave, (mid.x0 + mid.x1) / 2, (mid.y0 + mid.y1) / 2);
+      const { samples } = courseOf(spec.currents![0]);
+      const mid = samples[samples.length >> 1];
+      const v = view(cave, mid.x, mid.y);
       expect(
         v.currents.map((c) => c.flow),
         spec.id,
@@ -594,73 +650,40 @@ describe('the picture', () => {
       .filter((g) => g.patterns && isFlowKind(g.patterns[0]) && g.mesh !== pool);
     return { cave, flowing };
   };
-  /** How far a mesh reaches along each of its own axes. */
-  const span = (mesh: { positions: Float32Array }) =>
-    [0, 1, 2].map((k) => {
-      let lo = Infinity,
-        hi = -Infinity;
-      for (let i = k; i < mesh.positions.length; i += 3) {
-        lo = Math.min(lo, mesh.positions[i]);
-        hi = Math.max(hi, mesh.positions[i]);
-      }
-      return hi - lo;
-    });
-
-  it('draws each current as a surface that flows: a strip its own size, laid along it, moving at the pace of what it carries', () => {
+  it('draws each current as a surface that flows down its own line, at the pace of what it carries', () => {
     const KIND = { ripple: FLOW_RIPPLE, crust: FLOW_CRUST, drift: FLOW_DRIFT };
-    let strips = 0;
     for (const spec of WITH_CURRENTS) {
       const { cave, flowing } = drawn(spec.id);
-      for (const c of cave.currents) {
-        const look = FLOW_LOOK[c.flow];
-        const len = Math.hypot(c.x1 - c.x0, c.y1 - c.y0);
-        const strip = flowing.find(
-          (g) =>
-            Math.abs(g.matrices[12] - (c.x0 + c.x1) / 2) < 1e-3 && Math.abs(g.matrices[13] - (c.y0 + c.y1) / 2) < 1e-3,
-        );
-        expect(strip, `${c.id} has its strip`).toBeDefined();
-        strips++;
-        const p = strip!.patterns!;
+      const beds = flowing.filter((g) => g.albedo!.join() !== FLOW_LOOK.water.foam.join());
+      expect(beds, `${spec.id}: a bed a current`).toHaveLength(cave.currents.length);
+      cave.currents.forEach((c, k) => {
+        const look = FLOW_LOOK[c.flow],
+          bed = beds[k],
+          p = bed.patterns!;
         expect(p[0], `${c.id}: ${c.flow} is drawn as ${look.kind}`).toBe(KIND[look.kind]);
-        // the pattern is drawn from the mesh's own units, so the mesh is the strip's real size and is not stretched to it
-        const [long, wide] = span(strip!.mesh);
-        expect(long).toBeCloseTo(len, 4);
-        expect(wide).toBeCloseTo(c.width, 4);
-        // its own +x lies along the flow, which is the way the pattern runs
-        const [ux, uy] = flowOf(c);
-        expect(strip!.matrices[0]).toBeCloseTo(ux, 5);
-        expect(strip!.matrices[1]).toBeCloseTo(uy, 5);
+        // its shape is `test/river.test.ts`'s: that it is this current's, where it stands and with its own line to run down
+        const { bed: own } = riverOf(c, pitsOf(cave));
+        expect([...bed.mesh.positions.subarray(0, 60)]).toEqual([...own.mesh.positions.subarray(0, 60)]);
+        expect([...bed.course!.heading.subarray(0, 60)]).toEqual([...own.course.heading.subarray(0, 60)]);
+        expect([...bed.matrices.subarray(12, 15)], 'laid in the cave’s own units').toEqual([0, 0, 0]);
         // and it runs at the pace a coin on it settles to, not the belt's own, or the water would outrun what it carries
         expect(p[2]).toBeCloseTo(c.speed * RIDE, 5);
         expect([...p.subarray(4, 7)]).toEqual(look.second.map((v) => Math.fround(v)));
-        expect(strip!.albedo).toEqual([...look.albedo]);
-      }
+        expect(bed.albedo).toEqual([...look.albedo]);
+      });
     }
-    expect(strips).toBe(ALL.length);
   });
 
-  it('gives a stream foam along both banks, so its edge shows in the dark, and lava and ice none', () => {
+  it('gives a stream foam along its banks, so its edge shows in the dark, and lava and ice none', () => {
     for (const spec of WITH_CURRENTS) {
       const { cave, flowing } = drawn(spec.id);
       const water = cave.currents.filter((c) => c.flow === 'water');
-      expect(flowing, `${spec.id}: a strip a current, and two banks a stream`).toHaveLength(
-        cave.currents.length + 2 * water.length,
-      );
-      for (const c of water) {
-        const len = Math.hypot(c.x1 - c.x0, c.y1 - c.y0);
-        const [ux, uy] = flowOf(c);
-        const cx = (c.x0 + c.x1) / 2,
-          cy = (c.y0 + c.y1) / 2;
-        const sides = flowing
-          .map((g) => ({ g, across: -(g.matrices[12] - cx) * uy + (g.matrices[13] - cy) * ux }))
-          .filter(({ g, across }) => Math.abs(Math.abs(across) - c.width / 2) < 1e-3 && span(g.mesh)[1] < 2);
-        expect(sides.map((b) => Math.sign(b.across)).sort(), `${c.id}: a bank each side`).toEqual([-1, 1]);
-        for (const { g } of sides) {
-          expect(span(g.mesh)[0]).toBeCloseTo(len, 4);
-          expect(g.albedo, 'foam, not water').toEqual([...FLOW_LOOK.water.foam]);
-          expect(g.patterns![2], 'carried along with the stream').toBeCloseTo(c.speed * RIDE, 5);
-        }
-      }
+      const foam = flowing.filter((g) => g.albedo!.join() === FLOW_LOOK.water.foam.join());
+      expect(foam, spec.id).toHaveLength(water.length);
+      foam.forEach((g, k) => {
+        expect(g.course, 'down the same line').toBeDefined();
+        expect(g.patterns![2], 'carried along with the stream').toBeCloseTo(water[k].speed * RIDE, 5);
+      });
     }
   });
 
@@ -678,7 +701,7 @@ describe('the picture', () => {
     const along = scene.features.slice(bare.features.length);
     expect(along.length, 'a few lights along it').toBeGreaterThanOrEqual(2);
     for (const l of along) {
-      expect(toSegment(l.x, l.y, [c.x0, c.y0, c.x1, c.y1]).d, 'over the flow').toBeLessThan(c.width / 2);
+      expect(offBank(c, l.x, l.y), 'over the flow').toBeLessThan(0);
       expect(l.beat).toBe('flicker');
       expect(l.colour[0], 'warm').toBeGreaterThan(l.colour[2] * 3);
     }

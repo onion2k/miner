@@ -25,7 +25,7 @@ import {
 } from './cave';
 import { Barrels, type Blast } from './barrels';
 import { cracked, scatter } from './geode-stones';
-import { currentBelt } from './currents';
+import { currentBelts } from './currents';
 import { Footing } from './footing';
 import { BLADE_AT, Dozer, bucketPieces, separate } from './dozer';
 import { CLEAR_SHARE, Economy, WALL_STRENGTH } from './economy';
@@ -575,8 +575,8 @@ export class Game {
    */
   private runBelts() {
     const bought = this.running().map((b) => beltOf(this.cave.spec.belts[b].spec));
-    const helping = this.cave.currents.filter((c) => !c.drain).map(currentBelt);
-    const draining = this.cave.currents.filter((c) => c.drain).map(currentBelt);
+    const helping = this.cave.currents.filter((c) => !c.drain).flatMap(currentBelts);
+    const draining = this.cave.currents.filter((c) => c.drain).flatMap(currentBelts);
     this.world.belts = [...bought, ...helping, ...draining];
     this.nav.setBelts([...bought, ...helping], draining);
   }
