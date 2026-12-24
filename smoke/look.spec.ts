@@ -532,6 +532,31 @@ test.describe('what it looks like', () => {
     expect(problems).toEqual([]);
   });
 
+  test('a hole up close, its collar cut along the bank of the river that runs into it', async ({ page }) => {
+    const problems = watch(page);
+    await begin(page, inCave('north-vault'));
+    const hole = await page.evaluate(() => window.pushminer!.content().holes[1]);
+    await scene(page, { x: hole.x, y: hole.y, radius: 34 }, 120, [hole.x, hole.y - 16, Math.PI / 2]);
+    await hideStats(page);
+    await expect(cave(page)).toHaveScreenshot('hole.png', CANVAS_ONLY);
+    expect(problems).toEqual([]);
+  });
+
+  test('a hole and a drain in the one view, and which of them to push things into', async ({ page }) => {
+    const problems = watch(page);
+    await begin(page, inCave('south-gallery'));
+    const { hole, drain } = await page.evaluate(() => {
+      const { hole, drains } = window.pushminer!.content();
+      return { hole, drain: drains[0] };
+    });
+    // nearer the hole, which stands lower in the picture and would be behind the words at the foot of it
+    const between = { x: hole.x + (drain.x - hole.x) * 0.35, y: hole.y + (drain.y - hole.y) * 0.35 };
+    await scene(page, { ...between, polar: 0.7, radius: 105 }, 120, [hole.x, hole.y - 14, Math.PI / 2]);
+    await hideStats(page);
+    await expect(cave(page)).toHaveScreenshot('hole-and-drain.png', CANVAS_ONLY);
+    expect(problems).toEqual([]);
+  });
+
   test('the dozer, up close', async ({ page }) => {
     const problems = watch(page);
     await begin(page, inCave('south-gallery', { flag: true }));

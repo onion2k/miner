@@ -12,7 +12,8 @@
  */
 import { FLOW_CRUST, FLOW_DRIFT, FLOW_RIPPLE, packFlow } from 'artshape-render/game/flow';
 import { MATERIAL_STRIDE, PATTERN_STRIDE, type GameGroup } from 'artshape-render/game/renderer';
-import { LAMP_HEIGHT, type Cave } from './cave';
+import type { Mesh } from 'artshape-render/mesh/types';
+import { LAMP_HEIGHT, nearHole, type Cave } from './cave';
 import { FLOW_LOOK, LAVA_LIGHT, RIDE, flowLights } from './currents';
 import { riverOf, springStones, type Ribbon, type River } from './river';
 import { WALL_STRENGTH } from './economy';
@@ -36,6 +37,7 @@ import {
   type FeatureLight,
 } from './biomes';
 import { dressing } from './dressing';
+import { COLLAR_WIDTH, collarOf, gateOf } from './collar';
 import { conveyor } from './conveyor';
 import { LAID, bedded, brick, ingot, mortar, type Grade } from './masonry';
 import { hash } from './noise';
@@ -43,6 +45,7 @@ import { BRICK_SIZE, layBricks, standingBricks } from './walls';
 import { hangingLamp, lampCage, lampGlass, lampPost, runwayStud } from './lanterns';
 import {
   BRICKWORK,
+  COLLAR_STEEL,
   GIRDER,
   GIRDER_LIT,
   GOLD,
@@ -55,7 +58,7 @@ import {
   made,
   vivid,
 } from './materials';
-import { join, separate } from './shapes';
+import { join, put, separate } from './shapes';
 import { boulder, spire } from './stones';
 import { cutGem } from './treasure';
 
@@ -111,6 +114,8 @@ export class StaticScene {
   private readonly rivers: River[];
   /** Each belt that can be bought, whole, for the same reason: made when it first runs. */
   private readonly conveyors = new Map<number, ReturnType<typeof conveyor>>();
+  /** The steel round every hole, where it lies: none round a drain, which is how the two are told apart. */
+  private readonly collars: Mesh;
   /** The lights along the currents that give light, the same every time. */
   private readonly flowLit: FeatureLight[];
   /** The lamps hanging over the holes, all together. */
@@ -125,6 +130,12 @@ export class StaticScene {
 
   constructor(private readonly cave: Cave) {
     this.rivers = cave.currents.map((c) => riverOf(c, pitsOf(cave)));
+    this.collars = join(
+      ...cave.holes.map((h) => {
+        const gates = this.rivers.flatMap((r) => gateOf(h, r.bed.mesh) ?? []);
+        return put(collarOf(h.radius, gates), [h.x, h.y, 0]);
+      }),
+    );
     this.flowLit = cave.currents.flatMap((c) =>
       flowLights(c).map(([x, y], k): FeatureLight => ({
         x,
@@ -212,9 +223,13 @@ export class StaticScene {
       },
       { mesh: rock, matrices: identity(), ...GROUND, surface: SKINS[look.skin.rock] },
       { mesh: join(...mouths.map((m) => m.shaft)), matrices: identity(), ...GROUND, surface: SKINS.rock },
+      { mesh: this.collars, matrices: identity(), albedo: [0.5, 0.5, 0.5], roughness: 0.6, surface: COLLAR_STEEL },
     ];
     // those that lie about, and those washed out of the rock where a current comes from it
-    const lying = [...terrain.stones, ...cave.currents.flatMap((c) => springStones(c, terrain.samples))];
+    const lying = [...terrain.stones, ...cave.currents.flatMap((c) => springStones(c, terrain.samples))].filter(
+      // and none on the steel, which is kept clear
+      (st) => !nearHole(cave.holes, st.x, st.y, COLLAR_WIDTH + st.size[0]),
+    );
     const stones = [this.meshes.boulders, this.meshes.grit].flatMap((meshes, small) =>
       meshes.map((mesh, shape): GameGroup => {
         const mine = lying.filter((st) => st.shape === shape && st.size[0] < BOULDER === (small === 1));

@@ -173,6 +173,16 @@ export const CASED: GroupSurface = {
 };
 export const GIRDER: GroupSurface = { ...CASED, relief: SCRATCHED, scale: 0.3, slope: 0.8, cavity: 0.7 };
 export const GIRDER_LIT: GroupSurface = { ...GIRDER, glow: 5 };
+/** The steel round a hole, which everything in the cave has been dragged over: rust where it is not rubbed, with its arrows and its lamps lit. */
+export const COLLAR_STEEL: GroupSurface = {
+  ...GIRDER,
+  coat: 0.03,
+  scale: 0.22,
+  slope: 1.3,
+  cavity: 0.9,
+  glow: 5,
+  worn: { colour: [0.16, 0.075, 0.035], metal: 0, roughness: 0.92, amount: 1 },
+};
 
 /** As smooth as this or smoother, a machine is not painted but plated. */
 const PLATED = 0.1;

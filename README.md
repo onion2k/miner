@@ -144,7 +144,10 @@ a hole that pays nothing, is a loss: what goes down it is gone from the cave, so
 the cave's share banked rises without the bank, and a cave can always be cleared;
 the page says what was lost, and the next cave counts it among what was left
 behind. A drain lies beside the work, where a careless push or a blast feeds it,
-never across the way from a heap to its hole. The dozer and the drones are not
+never across the way from a heap to its hole. The two are told apart by what is
+round them: a hole that pays has a steel collar let into the floor, with green
+arrows pointing in and green lamps between them, the green a conveyor is lit with
+where it delivers, and a drain is bare broken rock. The dozer and the drones are not
 moved by a current, and the drones never push anything onto one that ends in a
 drain. Each is drawn as what flows, by the renderer's flowing surfaces and the
 game's own clock, so a game stopped stands still: water ripples and glints under
@@ -238,7 +241,7 @@ drones moves the figures; when a change makes them better, `--update` holds
 the next change to the better figures.
 
 What the game looks like is held to pictures (`npm run look`, part of the smoke
-run): the hollow and each biome, a belt's trench through a pile, a side room spilling,
+run): the hollow and each biome, a hole and a drain, a belt's trench through a pile, a side room spilling,
 a barrel mid-blast, a geode whole and cracked, the cave cleared
 with its vein, the workshop, and a phone's controls and workshop. Each scene is
 set through the test API with chance seeded from before the game is built and
@@ -359,6 +362,7 @@ cave in one go: the Hollow cleared and driven out of with the keys, through the 
     src/terrain.ts        the cave to look at: the rock and floor as two skins over the tiles, the scree at the foot of the walls, and where the stones on it are
     src/ground.ts         the ground's colours, by the place: packed, damp and dusty, darker at the foot of the rock, and what a track presses
     src/mouth.ts          the mouth of a hole: from the floor's own edge over a broken lip and down the rock
+    src/collar.ts         the steel round a hole: its plates, the arrows cut into them, its lamps, and the gate it leaves a river
     src/stones.ts         the shapes of the boulders, the grit and the spires
     src/biomes.ts         each gallery's world: its palette and rock, how it blends in, what stands in it, its lights and air
     src/dressing.ts       what stands in each world as groups for the renderer: its shape, what it is made of, what glows and what bends in the draught

@@ -125,6 +125,10 @@ What to copy the shape of, when building something new:
   placed by hand, in the spec. How each flow looks is `FLOW_LOOK` in
   `src/currents.ts`, drawn by artshape-render's flow kinds from the game's
   clock (`renderer.time = game.t`), at `RIDE` of the current's speed.
+- **The collar round a hole:** `src/collar.ts`, what tells a hole from a drain: every one of `cave.holes` has one and no
+  drain does. It is only drawn, so it stops at the physics' own edge and is flush, under the track marks (`LIFT`, 0.04),
+  and its arrows are cut into its plates and not laid on them, or they flicker. A river's way in is left open by
+  `gateOf`, from the river as it is drawn. `test/collar.test.ts`, pictures `hole` and `hole-and-drain`.
 - **How a thing is drawn:** its shape, what it is made of and where it stands are three files. A shape is a mesh about
   its own middle (`treasure.ts`, `drum.ts`, `masonry.ts`, `plants.ts`), what it is made of is a `GroupSurface` from
   `src/materials.ts` with its fine grain from `src/surfaces.ts`, and `scene-static.ts`, `scene-dynamic.ts` or

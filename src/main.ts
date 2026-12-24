@@ -32,6 +32,7 @@ import { TrackMarks } from './tracks';
 import { SpiderGait } from './spider';
 import { FUSE } from './barrels';
 import { DRAIN_NOTE_RUN, EXIT_OPEN_NOTE, arrivalNote, drainNote, progressText } from './progress';
+import { COLLAR_WIDTH } from './collar';
 import { drainFlow } from './currents';
 import { cardOf, ledgerOf, runLine, type Row } from './ledger';
 import { cameraFacing, floorImage, minimapView, type MinimapView } from './minimap';
@@ -395,7 +396,7 @@ async function main() {
   buildStatic();
 
   // A mark a grouser apart, the width of a track, on the floor wherever there is floor: not over the
-  // hole or a drain, and not on rock, where a machine pushed into it for a moment is not really standing.
+  // steel round a hole or down a drain, and not on rock, where a machine pushed into it for a moment is not really standing.
   const tracks = new TrackMarks({
     pageSize: TRACK_PAGE,
     pages: TRACK_PAGES,
@@ -404,7 +405,7 @@ async function main() {
     length: 0.32,
     width: 1.6,
     ground: (x, y) => {
-      if (nearHole(cave.holes, x, y, 0.6) || nearHole(cave.drains, x, y, 0.6)) return null;
+      if (nearHole(cave.holes, x, y, COLLAR_WIDTH) || nearHole(cave.drains, x, y, 0.6)) return null;
       const tile = game.nav.tileOf(x, y);
       return tile < 0 || game.world.solid[tile] ? null : floorHeight(pitsOf(cave), x, y);
     },

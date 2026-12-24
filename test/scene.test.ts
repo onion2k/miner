@@ -200,7 +200,8 @@ describe('the ground in spans', () => {
       const groups = new StaticScene(c).groups(still(c));
       const inSpans = groups.filter((g) => g.spans);
       for (const g of inSpans) accepted(g);
-      expect(inSpans.filter((g) => g.spans!.of === 'triangles')).toHaveLength(built.groups.length + 1);
+      expect(inSpans.filter((g) => g.spans!.of === 'triangles')).toHaveLength(built.groups.length + 2);
+      // the floor and the rock, and besides them the shafts and the steel round the holes; then
       // three shapes of boulder and three of grit, the spires, and what stands there but for what bends
       expect(inSpans.filter((g) => g.spans!.of === 'placements')).toHaveLength(
         3 + 3 + 1 + stood.filter((g) => !g.sway).length,
